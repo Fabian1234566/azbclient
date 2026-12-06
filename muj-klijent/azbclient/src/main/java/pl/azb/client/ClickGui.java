@@ -5,30 +5,128 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 
 public class ClickGui extends Screen {
-    public ClickGui() { super(Text.literal("azbclient")); }
+    private static final int ROW = 16, HEAD = 18, GAP = 6, Y0 = 36;
+    private final long openTime = System.currentTimeMillis();
+
+    public ClickGui() {
+        super(Text.literal("azbclient"));
+        for (Module m : ModuleManager.MODULES) m.anim = m.enabled ? 1f : 0f;
+    }
+
+    private int panelW() {
+        int n = Module.Category.values().length;
+        return Math.max(70, Math.min(104, (width - 16) / n - GAP));
+    }
+
+    private int x0() {
+        int n = Module.Category.values().length;
+        return (width - (n * panelW() + (n - 1) * GAP)) / 2;
+    }
+
+    private static String pretty(String s) {
+        if (s.equals("HUD")) return s;
+        return s.charAt(0) + s.substring(1).toLowerCase();
+    }
 
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
-        ctx.fill(0, 0, width, height, 0xAA000000);
-        int x = 20, y = 20, w = 120;
-        ctx.fill(x, y, x + w, y + 16, 0xFF1A0033);
-        ctx.drawText(textRenderer, "azbclient", x + 4, y + 4, 0xFFB388FF, true);
-        y += 16;
-        for (Module m : ModuleManager.MODULES) {
-            ctx.fill(x, y, x + w, y + 14, m.enabled ? 0xFF4A148C : 0xFF121212);
-            ctx.drawText(textRenderer, m.name, x + 4, y + 3, 0xFFFFFFFF, false);
-            y += 14;
+        float open = Math.min(1f, (System.currentTimeMillis() - openTime) / 240f);
+        float ease = 1f - (1f - open) * (1f - open);
+        int slide = (int) ((1f - ease) * 16f);
+
+        ctx.fillGradient(0, 0, width, height, Draw.alpha(0xFF14062A, 0.82f * ease), Draw.alpha(0xFF000000, 0.93f * ease));
+
+        int pw = panelW();
+        int x0 = x0();
+
+        // logo + podpowiedz
+        Draw.gradientText(ctx, textRenderer, "azbclient", x0, 12 + slide, 0f);
+        int hx = x0 + textRenderer.getWidth("azbclient") + 12;
+        ctx.drawText(textRenderer, "LPM: wlacz    PPM: kolor    klik w logo: motyw", hx, 12 + slide,
+            Draw.alpha(0xFF8F88A5, ease), false);
+        Draw.hbar(ctx, x0, 24 + slide, textRenderer.getWidth("azbclient"), 1,
+            Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
+
+        Module.Category[] cats = Module.Category.values();
+        for (int ci = 0; ci < cats.length; ci++) {
+            int x = x0 + ci * (pw + GAP);
+            int y = Y0 + slide;
+            int rows = 0;
+            for (Module m : ModuleManager.MODULES) if (m.category == cats[ci]) rows++;
+            int ph = HEAD + rows * ROW + 6;
+
+            Draw.shadow(ctx, x, y, pw, ph, 6);
+            Draw.rect(ctx, x, y, pw, ph, 6, Draw.alpha(0xF2110C1A, ease));
+            Draw.rect(ctx, x, y, pw, HEAD, 6, Draw.alpha(0xFF1D1330, ease));
+            String cn = pretty(cats[ci].name());
+            ctx.drawText(textRenderer, cn, x + (pw - textRenderer.getWidth(cn)) / 2, y + 5,
+                Draw.alpha(0xFFFFFFFF, ease), true);
+            Draw.hbar(ctx, x + 6, y + HEAD - 2, pw - 12, 1,
+                Draw.alpha(Colors.accent(ci * 0.12f), ease), Draw.alpha(Colors.accent(ci * 0.12f + 0.2f), ease));
+
+            int ry = y + HEAD + 3;
+            for (Module m : ModuleManager.MODULES) {
+                if (m.category != cats[ci]) continue;
+                boolean hover = mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2;
+                m.anim += ((m.enabled ? 1f : 0f) - m.anim) * 0.22f;
+
+                int bg = Draw.lerp(hover ? 0xFF251C37 : 0xFF181222, 0xFF2D2050, m.anim);
+                Draw.rect(ctx, x + 3, ry, pw - 6, ROW - 2, 4, Draw.alpha(bg, ease));
+                if (m.anim > 0.03f) {
+                    Draw.rect(ctx, x + 3, ry + 3, 2, ROW - 8, 1, Draw.alpha(Colors.accent(ci * 0.12f), m.anim * ease));
+                }
+                int tc = Draw.lerp(0xFF9A93AD, 0xFFFFFFFF, m.anim);
+                int ty = ry + (ROW - 2 - 8) / 2;
+                ctx.drawText(textRenderer, m.name, x + 9, ty, Draw.alpha(tc, ease), false);
+
+                int tx = x + pw - 3 - 21;
+                Draw.toggle(ctx, tx, ty, m.anim, Colors.accent(ci * 0.12f), ease);
+                if (m.hasColor) {
+                    Draw.rect(ctx, tx - 12, ty, 8, 8, 3, Draw.alpha(0xFF000000 | m.color(), ease));
+                }
+                ry += ROW;
+            }
         }
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
-        int x = 20, y = 36, w = 120;
-        for (Module m : ModuleManager.MODULES) {
-            if (mx >= x && mx <= x + w && my >= y && my <= y + 14) { m.toggle(); return true; }
-            y += 14;
+        int pw = panelW();
+        int x0 = x0();
+
+        if (button == 0 && mx >= x0 && mx <= x0 + textRenderer.getWidth("azbclient") && my >= 8 && my <= 22) {
+            Colors.themeIndex = (Colors.themeIndex + 1) % Colors.COUNT;
+            Config.save();
+            return true;
+        }
+
+        if (button == 0 || button == 1) {
+            Module.Category[] cats = Module.Category.values();
+            for (int ci = 0; ci < cats.length; ci++) {
+                int x = x0 + ci * (pw + GAP);
+                int ry = Y0 + HEAD + 3;
+                for (Module m : ModuleManager.MODULES) {
+                    if (m.category != cats[ci]) continue;
+                    if (mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2) {
+                        if (button == 0) {
+                            m.toggle();
+                        } else if (m.hasColor) {
+                            m.colorIndex = (m.colorIndex + 1) % Colors.COUNT;
+                        }
+                        Config.save();
+                        return true;
+                    }
+                    ry += ROW;
+                }
+            }
         }
         return super.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    public void close() {
+        Config.save();
+        super.close();
     }
 
     @Override public boolean shouldPause() { return false; }

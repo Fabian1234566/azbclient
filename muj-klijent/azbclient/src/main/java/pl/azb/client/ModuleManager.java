@@ -1,28 +1,844 @@
 package pl.azb.client;
 
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.ButtonBlock;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.network.PlayerListEntry;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.fluid.FluidState;
+import net.minecraft.item.Items;
+import net.minecraft.fluid.Fluids;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.particle.DustParticleEffect;
+import net.minecraft.particle.ParticleTypes;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.world.World;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.effect.StatusEffectInstance;
+import net.minecraft.entity.effect.StatusEffects;
+import net.minecraft.item.ItemStack;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.Vec3d;
+
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public class ModuleManager {
+    private static final Module.Category HUD = Module.Category.HUD;
+    private static final Module.Category RENDER = Module.Category.RENDER;
+    private static final Module.Category MOVEMENT = Module.Category.MOVEMENT;
+    private static final Module.Category MISC = Module.Category.MISC;
+    private static final Module.Category COMBAT = Module.Category.COMBAT;
+
+    // ostatnio uderzony cel (ustawiane w AzbClient)
+    public static Entity target;
+    public static long targetTime;
+
+    private static final String[] HEART = {
+        ".XX.XX.",
+        "XXXXXXX",
+        "XXXXXXX",
+        ".XXXXX.",
+        "..XXX..",
+        "...X..."
+    };
+
+    private static void heart(DrawContext ctx, int x, int y, float fill, int color) {
+        for (int r = 0; r < HEART.length; r++) {
+            for (int c = 0; c < 7; c++) {
+                if (HEART[r].charAt(c) != 'X') continue;
+                boolean lit = fill >= 0.75f || (fill >= 0.25f && c < 4);
+                ctx.fill(x + c, y + r, x + c + 1, y + r + 1, lit ? (0xFF000000 | color) : 0xFF2A1A1A);
+            }
+        }
+    }
+
+    private static int bucketSlot(ClientPlayerEntity me) {
+        for (int i = 0; i < 9; i++) {
+            if (me.getInventory().getStack(i).isOf(Items.BUCKET)) return i;
+        }
+        return -1;
+    }
+
+    private static void pickUpWater(MinecraftClient mc, ClientPlayerEntity me, int slot, Vec3d target) {
+        Vec3d eye = me.getEyePos();
+        double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+        double horiz = Math.sqrt(dx * dx + dz * dz);
+        float oldYaw = me.getYaw();
+        float oldPitch = me.getPitch();
+        me.setYaw((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+        me.setPitch((float) -Math.toDegrees(Math.atan2(dy, horiz)));
+        int old = me.getInventory().selectedSlot;
+        me.getInventory().selectedSlot = slot;
+        mc.interactionManager.interactItem(me, Hand.MAIN_HAND);
+        me.getInventory().selectedSlot = old;
+        me.setYaw(oldYaw);
+        me.setPitch(oldPitch);
+    }
+
+    private static boolean inWindow(BlockPos pos, BlockPos base) {
+        int dx = pos.getX() - base.getX(), dy = pos.getY() - base.getY(), dz = pos.getZ() - base.getZ();
+        return dx >= -5 && dx <= 5 && dy >= -4 && dy <= 5 && dz >= -5 && dz <= 5;
+    }
+
+    private static int slotOf(ClientPlayerEntity me, net.minecraft.item.Item item) {
+        for (int i = 0; i < 9; i++) {
+            if (me.getInventory().getStack(i).isOf(item)) return i;
+        }
+        return -1;
+    }
+
+    /** Odleglosc od stop do pierwszego twardego bloku pod soba (99 = brak albo to woda). */
+    private static double groundDistance(MinecraftClient mc, ClientPlayerEntity me) {
+        for (int i = 0; i <= 8; i++) {
+            BlockPos pos = BlockPos.ofFloored(me.getX(), me.getY() - i - 0.01, me.getZ());
+            if (!mc.world.getFluidState(pos).isEmpty()) return 99.0;
+            if (!mc.world.getBlockState(pos).isAir()) return me.getY() - (pos.getY() + 1.0);
+        }
+        return 99.0;
+    }
+
+    /** Uzywa przedmiotu ze wskazanego slotu patrzac prosto w dol. */
+    private static void useDown(MinecraftClient mc, ClientPlayerEntity me, int slot) {
+        float oldPitch = me.getPitch();
+        me.setPitch(90.0f);
+        int old = me.getInventory().selectedSlot;
+        me.getInventory().selectedSlot = slot;
+        mc.interactionManager.interactItem(me, Hand.MAIN_HAND);
+        me.getInventory().selectedSlot = old;
+        me.setPitch(oldPitch);
+    }
+
+    private static final int PURPLE = 0xFFB388FF;
+    private static final int WHITE = 0xFFFFFFFF;
+
     public static final List<Module> MODULES = List.of(
-        new Module("FPS HUD") {
+
+        // ---------- HUD ----------
+        new Module("Watermark", HUD) {
             { enabled = true; }
             @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
-                ctx.drawText(mc.textRenderer, "azbclient | " + mc.getCurrentFps() + " FPS", 4, 4, 0xFFB388FF, true);
+                String name = "azbclient";
+                int w = mc.textRenderer.getWidth(name) + 14;
+                Draw.shadow(ctx, 4, Hud.y, w, 15, 4);
+                Draw.rect(ctx, 4, Hud.y, w, 15, 4, 0xCC0B0016);
+                Draw.hbar(ctx, 7, Hud.y + 12, w - 6, 1, Colors.accent(0f), Colors.accent(0.3f));
+                Draw.gradientText(ctx, mc.textRenderer, name, 11, Hud.y + 3, 0f);
+                Hud.y += 20;
             }
         },
-        new Module("Coords") {
+        new Module("FPS", HUD) {
+            { enabled = true; }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                Hud.line(ctx, mc, mc.getCurrentFps() + " FPS", WHITE);
+            }
+        },
+        new Module("Coords", HUD) {
+            { enabled = true; }
             @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
                 if (mc.player == null) return;
-                String s = String.format("XYZ %.1f %.1f %.1f", mc.player.getX(), mc.player.getY(), mc.player.getZ());
-                ctx.drawText(mc.textRenderer, s, 4, 16, 0xFFFFFFFF, true);
+                String s = String.format("XYZ %.1f %.1f %.1f (%s)",
+                    mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                    mc.player.getHorizontalFacing().asString());
+                Hud.line(ctx, mc, s, WHITE);
             }
         },
-        new Module("Toggle Sprint") {
+        new Module("Nether Coords", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null || mc.world == null) return;
+                boolean nether = mc.world.getRegistryKey() == World.NETHER;
+                double f = nether ? 8.0 : 1.0 / 8.0;
+                Hud.line(ctx, mc, String.format("%s: %.0f %.0f", nether ? "Overworld" : "Nether",
+                    mc.player.getX() * f, mc.player.getZ() * f), 0xFFFFAB91);
+            }
+        },
+        new Module("Ping", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null || mc.getNetworkHandler() == null) return;
+                PlayerListEntry e = mc.getNetworkHandler().getPlayerListEntry(mc.player.getUuid());
+                Hud.line(ctx, mc, "Ping: " + (e == null ? "-" : e.getLatency() + " ms"), WHITE);
+            }
+        },
+        new Module("Speed", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                Vec3d v = mc.player.getVelocity();
+                double s = Math.sqrt(v.x * v.x + v.z * v.z) * 20.0;
+                Hud.line(ctx, mc, String.format("Speed: %.1f b/s", s), WHITE);
+            }
+        },
+        new Module("Clock", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                Hud.line(ctx, mc, LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")), WHITE);
+            }
+        },
+        new Module("Day Counter", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.world == null) return;
+                Hud.line(ctx, mc, "Day " + (mc.world.getTimeOfDay() / 24000L), WHITE);
+            }
+        },
+        new Module("Health", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                Hud.line(ctx, mc, String.format("HP %.0f  Food %d", mc.player.getHealth(),
+                    mc.player.getHungerManager().getFoodLevel()), 0xFFFF8A80);
+            }
+        },
+        new Module("Items", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                int totems = 0, gaps = 0;
+                var inv = mc.player.getInventory();
+                for (int i = 0; i < inv.size(); i++) {
+                    ItemStack st = inv.getStack(i);
+                    if (st.isOf(Items.TOTEM_OF_UNDYING)) totems += st.getCount();
+                    else if (st.isOf(Items.ENCHANTED_GOLDEN_APPLE)) gaps += st.getCount();
+                }
+                Hud.line(ctx, mc, "Totems " + totems + "  Gapples " + gaps, 0xFFFFE082);
+            }
+        },
+        new Module("Target HUD", HUD) {
+            { enabled = true; hasColor = true; colorIndex = 1; }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                Entity t = ModuleManager.target;
+                if (t == null || mc.player == null) return;
+                if (System.currentTimeMillis() - ModuleManager.targetTime > 4000L) return;
+                if (t.isRemoved() || !(t instanceof LivingEntity le) || le.isDead()) return;
+                if (mc.player.distanceTo(t) > 24) return;
+
+                int w = mc.getWindow().getScaledWidth();
+                int h = mc.getWindow().getScaledHeight();
+                int bx = w / 2 - 50, by = h / 2 + 22;
+                Draw.shadow(ctx, bx, by, 100, 30, 5);
+                Draw.rect(ctx, bx, by, 100, 30, 5, 0xE60B0016);
+                Draw.hbar(ctx, bx + 4, by + 1, 92, 1, Colors.accent(0f), Colors.accent(0.3f));
+                ctx.drawText(mc.textRenderer, t.getName().getString(), bx + 4, by + 4, 0xFFFFFFFF, true);
+
+                float hp = le.getHealth(), max = Math.max(1f, le.getMaxHealth());
+                int count = Math.min(10, (int) Math.ceil(max / 2f));
+                float per = max / count;
+                for (int i = 0; i < count; i++) {
+                    float fill = Math.max(0f, Math.min(1f, (hp - i * per) / per));
+                    heart(ctx, bx + 4 + i * 9, by + 16, fill, color(i * 0.05f));
+                }
+                ctx.drawText(mc.textRenderer, String.format("%.1f", hp / 2f), bx + 4 + count * 9 + 2, by + 17, 0xFFFFFFFF, false);
+            }
+        },
+        new Module("Potions", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                int w = mc.getWindow().getScaledWidth();
+                int y = mc.getWindow().getScaledHeight() / 2 - 30;
+                for (StatusEffectInstance e : mc.player.getStatusEffects()) {
+                    String name = Text.translatable(e.getTranslationKey()).getString();
+                    int sec = e.getDuration() / 20;
+                    String time = e.isInfinite() ? "inf" : (sec / 60) + ":" + String.format("%02d", sec % 60);
+                    String line = name + " " + (e.getAmplifier() + 1) + "  " + time;
+                    ctx.drawText(mc.textRenderer, line, w - mc.textRenderer.getWidth(line) - 4, y, PURPLE, true);
+                    y += 11;
+                }
+            }
+        },
+        new Module("Inventory HUD", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                int x0 = mc.getWindow().getScaledWidth() - 9 * 18 - 6;
+                int y0 = mc.getWindow().getScaledHeight() - 3 * 18 - 40;
+                Draw.shadow(ctx, x0 - 3, y0 - 3, 9 * 18 + 6, 3 * 18 + 6, 5);
+                Draw.rect(ctx, x0 - 3, y0 - 3, 9 * 18 + 6, 3 * 18 + 6, 5, 0xCC0B0016);
+                var inv = mc.player.getInventory();
+                for (int i = 0; i < 27; i++) {
+                    ItemStack st = inv.getStack(9 + i);
+                    if (st.isEmpty()) continue;
+                    int x = x0 + (i % 9) * 18;
+                    int y = y0 + (i / 9) * 18;
+                    ctx.drawItem(st, x, y);
+                    ctx.drawStackOverlay(mc.textRenderer, st, x, y);
+                }
+            }
+        },
+        new Module("Players", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.world == null || mc.player == null) return;
+                int shown = 0;
+                for (var p : mc.world.getPlayers()) {
+                    if (p == mc.player) continue;
+                    if (shown++ >= 6) break;
+                    PlayerListEntry e = mc.getNetworkHandler() == null ? null
+                        : mc.getNetworkHandler().getPlayerListEntry(p.getUuid());
+                    String ping = e == null ? "-" : e.getLatency() + "ms";
+                    Hud.line(ctx, mc, p.getName().getString() + " "
+                        + Math.round(mc.player.distanceTo(p)) + "m " + ping + " "
+                        + Math.round(p.getHealth()) + "hp", 0xFFFF8A80);
+                }
+            }
+        },
+        new Module("Keystrokes", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                int x = 8;
+                int y = mc.getWindow().getScaledHeight() - 62;
+                key(ctx, mc, "W", x + 20, y, mc.options.forwardKey.isPressed());
+                key(ctx, mc, "A", x, y + 20, mc.options.leftKey.isPressed());
+                key(ctx, mc, "S", x + 20, y + 20, mc.options.backKey.isPressed());
+                key(ctx, mc, "D", x + 40, y + 20, mc.options.rightKey.isPressed());
+            }
+            private void key(DrawContext ctx, MinecraftClient mc, String label, int x, int y, boolean on) {
+                Draw.rect(ctx, x, y, 18, 18, 4, on ? Colors.accent(0f) : 0xAA0B0016);
+                ctx.drawText(mc.textRenderer, label, x + 6, y + 5, WHITE, false);
+            }
+        },
+        new Module("Armor", HUD) {
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                EquipmentSlot[] slots = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
+                int x = 4;
+                int y = mc.getWindow().getScaledHeight() / 2 - 32;
+                for (EquipmentSlot s : slots) {
+                    ItemStack st = mc.player.getEquippedStack(s);
+                    if (!st.isEmpty()) {
+                        ctx.drawItem(st, x, y);
+                        ctx.drawStackOverlay(mc.textRenderer, st, x, y);
+                    }
+                    y += 18;
+                }
+            }
+        },
+        new Module("Module List", HUD) {
+            { enabled = true; }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                List<String> names = new ArrayList<>();
+                for (Module m : ModuleManager.MODULES) {
+                    if (m.enabled && m.category != Module.Category.HUD) names.add(m.name);
+                }
+                names.sort(Comparator.comparingInt((String s) -> -mc.textRenderer.getWidth(s)));
+                int w = mc.getWindow().getScaledWidth();
+                int y = 4;
+                int idx = 0;
+                for (String n : names) {
+                    int tw = mc.textRenderer.getWidth(n);
+                    int col = Colors.accent(idx * 0.08f);
+                    Draw.rect(ctx, w - tw - 13, y - 1, tw + 11, 13, 3, 0xAA0B0016);
+                    Draw.rect(ctx, w - 4, y - 1, 2, 13, 1, col);
+                    ctx.drawText(mc.textRenderer, n, w - tw - 8, y + 2, col, true);
+                    y += 15;
+                    idx++;
+                }
+            }
+        },
+
+        // ---------- RENDER ----------
+        new Module("ESP (Glow)", RENDER) {
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.world == null) return;
+                for (var p : mc.world.getPlayers()) {
+                    if (p != mc.player) p.setGlowing(true);
+                }
+            }
+            @Override protected void onDisable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.world == null) return;
+                for (var p : mc.world.getPlayers()) p.setGlowing(false);
+            }
+        },
+        new Module("Mob ESP", RENDER) {
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.world == null) return;
+                for (Entity e : mc.world.getEntities()) {
+                    if (e instanceof HostileEntity) e.setGlowing(true);
+                }
+            }
+            @Override protected void onDisable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.world == null) return;
+                for (Entity e : mc.world.getEntities()) {
+                    if (e instanceof HostileEntity) e.setGlowing(false);
+                }
+            }
+        },
+        new Module("Item ESP", RENDER) {
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.world == null) return;
+                for (Entity e : mc.world.getEntities()) {
+                    if (e instanceof ItemEntity) e.setGlowing(true);
+                }
+            }
+            @Override protected void onDisable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.world == null) return;
+                for (Entity e : mc.world.getEntities()) {
+                    if (e instanceof ItemEntity) e.setGlowing(false);
+                }
+            }
+        },
+        new Module("China Hat", RENDER) {
+            private int t = 0;
+            { hasColor = true; }
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null || mc.world == null) return;
+                t++;
+                if (t % 2 != 0) return;
+                if (mc.options.getPerspective().isFirstPerson()) return;
+                double px = mc.player.getX(), pz = mc.player.getZ();
+                double top = mc.player.getY() + mc.player.getHeight() + 0.05;
+                double[] radius = { 0.70, 0.52, 0.34, 0.16 };
+                double[] up = { 0.00, 0.12, 0.24, 0.36 };
+                for (int r = 0; r < radius.length; r++) {
+                    int points = 12 - r * 2;
+                    DustParticleEffect fx = new DustParticleEffect(color(r * 0.08f), 0.7f);
+                    for (int k = 0; k < points; k++) {
+                        double a = Math.PI * 2 * k / points + t * 0.07;
+                        mc.world.addParticle(fx, px + Math.cos(a) * radius[r], top + up[r], pz + Math.sin(a) * radius[r], 0, 0, 0);
+                    }
+                }
+            }
+        },
+        new Module("Trail", RENDER) {
+            { hasColor = true; colorIndex = 9; }
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null || mc.world == null) return;
+                Vec3d v = mc.player.getVelocity();
+                if (v.x * v.x + v.z * v.z < 0.0004) return;
+                for (int i = 0; i < 4; i++) {
+                    DustParticleEffect fx = new DustParticleEffect(color(i * 0.06f), 1.0f);
+                    mc.world.addParticle(fx,
+                        mc.player.getX() + (Math.random() - 0.5) * 0.4,
+                        mc.player.getY() + 0.1 + Math.random() * 0.3,
+                        mc.player.getZ() + (Math.random() - 0.5) * 0.4, 0, 0, 0);
+                }
+            }
+        },
+        new Module("Runes", RENDER) {
+            private int t = 0;
+            { hasColor = true; colorIndex = 0; }
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null || mc.world == null) return;
+                t++;
+                double px = mc.player.getX(), py = mc.player.getY(), pz = mc.player.getZ();
+                for (int k = 0; k < 3; k++) {
+                    double a = t * 0.18 + k * (Math.PI * 2 / 3);
+                    double y = py + 0.9 + Math.sin(t * 0.08 + k) * 0.8;
+                    DustParticleEffect fx = new DustParticleEffect(color(k * 0.1f), 0.9f);
+                    mc.world.addParticle(fx, px + Math.cos(a) * 0.9, y, pz + Math.sin(a) * 0.9, 0, 0, 0);
+                }
+                if (t % 3 == 0) {
+                    double a = Math.random() * Math.PI * 2;
+                    mc.world.addParticle(ParticleTypes.ENCHANT, px, py + 1.2, pz, Math.cos(a) * 1.2, 0.6, Math.sin(a) * 1.2);
+                }
+            }
+        },
+        new Module("Target Square", RENDER) {
+            { hasColor = true; colorIndex = 1; }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null || mc.currentScreen != null) return;
+                Vec3d eye = me.getEyePos();
+                Vec3d look = me.getRotationVec(1.0f);
+                Entity best = null;
+                double bestT = 80.0;
+                for (var p : mc.world.getPlayers()) {
+                    if (p == me) continue;
+                    Vec3d center = p.getPos().add(0.0, p.getHeight() / 2.0, 0.0);
+                    Vec3d dir = center.subtract(eye);
+                    double t = dir.dotProduct(look);
+                    if (t < 0.0 || t > bestT) continue;
+                    double perp = dir.subtract(look.multiply(t)).length();
+                    if (perp < 0.7) { best = p; bestT = t; }
+                }
+                if (best == null) return;
+
+                int cx = mc.getWindow().getScaledWidth() / 2;
+                int cy = mc.getWindow().getScaledHeight() / 2;
+                int c = 0xFF000000 | color();
+                double ang = (System.currentTimeMillis() % 2000L) / 2000.0 * Math.PI * 2.0;
+                double r = 13.0 * 1.4142;
+                double[][] corner = new double[4][2];
+                for (int i = 0; i < 4; i++) {
+                    double a = ang + Math.PI / 4.0 + i * Math.PI / 2.0;
+                    corner[i][0] = cx + Math.cos(a) * r;
+                    corner[i][1] = cy + Math.sin(a) * r;
+                }
+                for (int i = 0; i < 4; i++) {
+                    double[] a = corner[i];
+                    double[] b = corner[(i + 1) % 4];
+                    for (int s = 0; s <= 14; s++) {
+                        double f = s / 14.0;
+                        int x = (int) Math.round(a[0] + (b[0] - a[0]) * f);
+                        int y = (int) Math.round(a[1] + (b[1] - a[1]) * f);
+                        ctx.fill(x - 1, y - 1, x + 1, y + 1, c);
+                    }
+                }
+                String label = best.getName().getString() + " " + Math.round(me.distanceTo(best)) + "m";
+                ctx.drawText(mc.textRenderer, label, cx - mc.textRenderer.getWidth(label) / 2, cy + 24, c, true);
+            }
+        },
+        new Module("Hit Particles", RENDER) {
+            { hasColor = true; colorIndex = 0; }
+            @Override public void onHit(MinecraftClient mc, Entity e) {
+                if (mc.world == null) return;
+                double cx = e.getX(), cy = e.getY() + e.getHeight() / 2.0, cz = e.getZ();
+                for (int i = 0; i < 30; i++) {
+                    double a = Math.random() * Math.PI * 2.0;
+                    double sp = 0.12 + Math.random() * 0.22;
+                    double up = (Math.random() - 0.3) * 0.4;
+                    mc.world.addParticle(new DustParticleEffect(color(i * 0.03f), 1.0f), cx, cy, cz,
+                        Math.cos(a) * sp, up, Math.sin(a) * sp);
+                }
+            }
+        },
+        new Module("Hit Ring", RENDER) {
+            { hasColor = true; colorIndex = 6; }
+            @Override public void onHit(MinecraftClient mc, Entity e) {
+                if (mc.world == null) return;
+                double cx = e.getX(), cy = e.getY() + e.getHeight() * 0.6, cz = e.getZ();
+                for (int i = 0; i < 28; i++) {
+                    double a = Math.PI * 2.0 * i / 28.0;
+                    mc.world.addParticle(new DustParticleEffect(color(i / 28f), 0.9f), cx, cy, cz,
+                        Math.cos(a) * 0.22, 0.0, Math.sin(a) * 0.22);
+                }
+            }
+        },
+        new Module("Kill Effect", RENDER) {
+            private Entity done;
+            { hasColor = true; colorIndex = 9; }
+            @Override public void onTick(MinecraftClient mc) {
+                Entity t = ModuleManager.target;
+                if (t == null || t == done || mc.world == null) return;
+                if (System.currentTimeMillis() - ModuleManager.targetTime > 5000L) return;
+                if (t instanceof LivingEntity le && le.isDead()) {
+                    done = t;
+                    double cx = t.getX(), cy = t.getY(), cz = t.getZ();
+                    for (int i = 0; i < 60; i++) {
+                        double a = Math.random() * Math.PI * 2.0;
+                        double sp = 0.05 + Math.random() * 0.12;
+                        mc.world.addParticle(new DustParticleEffect(color(i * 0.02f), 1.2f),
+                            cx, cy + Math.random() * t.getHeight(), cz,
+                            Math.cos(a) * sp, 0.12 + Math.random() * 0.2, Math.sin(a) * sp);
+                    }
+                    for (int i = 0; i < 12; i++) {
+                        double a = Math.random() * Math.PI * 2.0;
+                        mc.world.addParticle(ParticleTypes.ENCHANT, cx, cy + 1.0, cz, Math.cos(a) * 1.2, 0.8, Math.sin(a) * 1.2);
+                    }
+                }
+            }
+        },
+        new Module("Fullbright", RENDER) {
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null) return;
+                if (!mc.player.hasStatusEffect(StatusEffects.NIGHT_VISION)) {
+                    mc.player.addStatusEffect(new StatusEffectInstance(StatusEffects.NIGHT_VISION, 32767, 0, false, false));
+                }
+            }
+            @Override protected void onDisable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.player != null) mc.player.removeStatusEffect(StatusEffects.NIGHT_VISION);
+            }
+        },
+        new Module("Zoom", RENDER) {
+            private int old = 70;
+            { persist = false; }
+            @Override protected void onEnable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                old = mc.options.getFov().getValue();
+                mc.options.getFov().setValue(30);
+            }
+            @Override protected void onDisable() {
+                MinecraftClient.getInstance().options.getFov().setValue(old);
+            }
+        },
+
+        // ---------- MOVEMENT ----------
+        // Masz wiadro z woda na pasku: spadasz -> woda sama sie stawia pod Toba, a po ladowaniu zbiera.
+        new Module("Auto MLG", MOVEMENT) {
+            private int state = 0;
+            private int timer = 0;
+            private int tries = 0;
+            private int cooldown = 0;
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null || mc.interactionManager == null || mc.currentScreen != null) {
+                    state = 0;
+                    return;
+                }
+                if (cooldown > 0) cooldown--;
+
+                if (state == 1) { // czekamy az wyladujemy i zbieramy wode
+                    timer++;
+                    if (timer > 100) { state = 0; return; }
+                    if (timer >= 5 && cooldown == 0 && (me.isOnGround() || me.isTouchingWater())) {
+                        BlockPos feet = me.getBlockPos();
+                        boolean water = mc.world.getFluidState(feet).getFluid() == Fluids.WATER
+                            || mc.world.getFluidState(feet.down()).getFluid() == Fluids.WATER;
+                        int b = slotOf(me, Items.BUCKET);
+                        if (!water || b == -1 || tries >= 4) { state = 0; return; }
+                        useDown(mc, me, b);
+                        tries++;
+                        cooldown = 4;
+                    }
+                    return;
+                }
+
+                if (me.isOnGround() || me.isTouchingWater() || me.getAbilities().flying || me.isGliding()) return;
+                if (cooldown > 0 || me.getVelocity().y > -0.6) return;
+                int ws = slotOf(me, Items.WATER_BUCKET);
+                if (ws == -1) return;
+                if (groundDistance(mc, me) > 2.8) return;
+                useDown(mc, me, ws);
+                state = 1;
+                timer = 0;
+                tries = 0;
+                cooldown = 5;
+            }
+        },
+        new Module("Toggle Sprint", MOVEMENT) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player != null && mc.player.input.hasForwardMovement()) mc.player.setSprinting(true);
             }
+        },
+        new Module("Auto Walk", MOVEMENT) {
+            { persist = false; }
+            @Override public void onTick(MinecraftClient mc) {
+                mc.options.forwardKey.setPressed(true);
+            }
+            @Override protected void onDisable() {
+                MinecraftClient.getInstance().options.forwardKey.setPressed(false);
+            }
+        },
+        new Module("Toggle Sneak", MOVEMENT) {
+            { persist = false; }
+            @Override public void onTick(MinecraftClient mc) {
+                mc.options.sneakKey.setPressed(true);
+            }
+            @Override protected void onDisable() {
+                MinecraftClient.getInstance().options.sneakKey.setPressed(false);
+            }
+        },
+
+        // ---------- MISC ----------
+        new Module("Auto Respawn", MISC) {
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player != null && mc.player.isDead()) mc.player.requestRespawn();
+            }
+        },
+        new Module("Anti AFK", MISC) {
+            private int t = 0;
+            { persist = false; }
+            @Override public void onTick(MinecraftClient mc) {
+                t++;
+                if (t % 1200 == 0) mc.options.jumpKey.setPressed(true);
+                else if (t % 1200 == 1) mc.options.jumpKey.setPressed(false);
+            }
+            @Override protected void onDisable() {
+                MinecraftClient.getInstance().options.jumpKey.setPressed(false);
+            }
+        },
+
+        // ---------- COMBAT ----------
+        // Gdy gracz obok spada, a pod nim jest woda (MLG clutch), zbiera ja wiadrem.
+        new Module("Anti Clutch", COMBAT) {
+            private int cooldown = 0;
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null || mc.interactionManager == null || mc.currentScreen != null) return;
+                if (cooldown > 0) { cooldown--; return; }
+
+                int slot = -1;
+                for (int i = 0; i < 9; i++) {
+                    if (me.getInventory().getStack(i).isOf(Items.BUCKET)) { slot = i; break; }
+                }
+                if (slot == -1) return;
+
+                Vec3d eye = me.getEyePos();
+                for (var p : mc.world.getPlayers()) {
+                    if (p == me || me.distanceTo(p) > 14) continue;
+                    if (p.getVelocity().y > -0.2) continue; // tylko spadajacy gracze
+                    BlockPos base = p.getBlockPos();
+                    for (int dy = 1; dy >= -6; dy--) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            for (int dz = -1; dz <= 1; dz++) {
+                                BlockPos pos = base.add(dx, dy, dz);
+                                FluidState fs = mc.world.getFluidState(pos);
+                                if (fs.getFluid() != Fluids.WATER) continue;
+                                Vec3d c = Vec3d.ofCenter(pos);
+                                if (eye.distanceTo(c) > 4.3) continue;
+                                pickUp(mc, me, slot, c);
+                                cooldown = 3;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            private void pickUp(MinecraftClient mc, ClientPlayerEntity me, int slot, Vec3d target) {
+                Vec3d eye = me.getEyePos();
+                double dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
+                double horiz = Math.sqrt(dx * dx + dz * dz);
+                me.setYaw((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0));
+                me.setPitch((float) -Math.toDegrees(Math.atan2(dy, horiz)));
+                int old = me.getInventory().selectedSlot;
+                me.getInventory().selectedSlot = slot;
+                mc.interactionManager.interactItem(me, Hand.MAIN_HAND);
+                me.getInventory().selectedSlot = old;
+            }
+        },
+        // Gdy ktos postawi wode obok Ciebie (nowe zrodlo wody w zasiegu reki) - zbiera ja Twoim wiadrem.
+        // Trzymasz pajeczyne i klikasz dzwignie/przycisk: mod sam leje wode (niszczy dzwignie), stawia pajeczyne i zbiera wode.
+        new Module("Web Lever", COMBAT) {
+            private int state = 0;
+            private int timer = 0;
+            private int cooldown = 0;
+            private boolean lastUse = false;
+            private BlockPos lever;
+
+            private boolean isLever(MinecraftClient mc, BlockPos pos) {
+                BlockState bs = mc.world.getBlockState(pos);
+                return bs.isOf(Blocks.LEVER) || bs.getBlock() instanceof ButtonBlock;
+            }
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null || mc.interactionManager == null) {
+                    state = 0;
+                    return;
+                }
+                boolean use = mc.options.useKey.isPressed();
+                boolean fresh = use && !lastUse;
+                lastUse = use;
+                if (cooldown > 0) cooldown--;
+
+                if (state == 0) {
+                    if (!fresh || mc.currentScreen != null) return;
+                    if (!me.getMainHandStack().isOf(Items.COBWEB)) return;
+                    if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+                    if (!isLever(mc, hit.getBlockPos())) return;
+                    if (slotOf(me, Items.WATER_BUCKET) == -1) return;
+                    lever = hit.getBlockPos();
+                    state = 1;
+                    timer = 0;
+                    return;
+                }
+
+                timer++;
+                if (timer > 100) { state = 0; return; }
+
+                if (state == 1) { // lej wode przy dzwigni
+                    int ws = slotOf(me, Items.WATER_BUCKET);
+                    if (ws == -1) { state = 0; return; }
+                    pickUpWater(mc, me, ws, Vec3d.ofCenter(lever));
+                    state = 2;
+                    cooldown = 2;
+                    return;
+                }
+
+                if (state == 2) { // czekaj az woda zniszczy dzwignie, potem stawiaj pajeczyne
+                    if (cooldown > 0 || isLever(mc, lever)) return;
+                    int cs = slotOf(me, Items.COBWEB);
+                    if (cs != -1) {
+                        for (Direction d : Direction.values()) {
+                            BlockPos nb = lever.offset(d);
+                            if (!mc.world.getBlockState(nb).isSolidBlock(mc.world, nb)) continue;
+                            Direction face = d.getOpposite();
+                            Vec3d hitPos = Vec3d.ofCenter(nb).add(face.getOffsetX() * 0.5, face.getOffsetY() * 0.5, face.getOffsetZ() * 0.5);
+                            if (me.getEyePos().distanceTo(hitPos) > 4.5) continue;
+                            int old = me.getInventory().selectedSlot;
+                            me.getInventory().selectedSlot = cs;
+                            mc.interactionManager.interactBlock(me, Hand.MAIN_HAND, new BlockHitResult(hitPos, face, nb, false));
+                            me.getInventory().selectedSlot = old;
+                            break;
+                        }
+                    }
+                    state = 3;
+                    timer = 0;
+                    cooldown = 3;
+                    return;
+                }
+
+                if (state == 3) { // zbierz woda wiadrem
+                    if (cooldown > 0) return;
+                    int bs = slotOf(me, Items.BUCKET);
+                    if (bs == -1) { state = 0; return; }
+                    Vec3d eye = me.getEyePos();
+                    for (int dx = -2; dx <= 2; dx++) {
+                        for (int dy = -2; dy <= 2; dy++) {
+                            for (int dz = -2; dz <= 2; dz++) {
+                                BlockPos pos = lever.add(dx, dy, dz);
+                                if (mc.world.getFluidState(pos).getFluid() != Fluids.WATER) continue;
+                                if (eye.distanceTo(Vec3d.ofCenter(pos)) > 4.3) continue;
+                                pickUpWater(mc, me, bs, Vec3d.ofCenter(pos));
+                                cooldown = 3;
+                                return;
+                            }
+                        }
+                    }
+                    state = 0;
+                }
+            }
+        },
+        new Module("Water Pickup", COMBAT) {
+            private final java.util.Set<BlockPos> prev = new java.util.HashSet<>();
+            private BlockPos prevBase = null;
+            private int cooldown = 0;
+            private int ignore = 0;
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null || mc.interactionManager == null) {
+                    prev.clear();
+                    prevBase = null;
+                    return;
+                }
+                if (mc.options.useKey.isPressed()) ignore = 12; // Twoja wlasna woda - nie ruszaj
+                if (ignore > 0) ignore--;
+                if (cooldown > 0) cooldown--;
+
+                BlockPos base = me.getBlockPos();
+                java.util.Set<BlockPos> cur = new java.util.HashSet<>();
+                for (int dx = -5; dx <= 5; dx++) {
+                    for (int dy = -4; dy <= 5; dy++) {
+                        for (int dz = -5; dz <= 5; dz++) {
+                            BlockPos pos = base.add(dx, dy, dz);
+                            if (mc.world.getFluidState(pos).getFluid() == Fluids.WATER) cur.add(pos);
+                        }
+                    }
+                }
+
+                BlockPos fresh = null;
+                if (prevBase != null) {
+                    Vec3d eye = me.getEyePos();
+                    for (BlockPos pos : cur) {
+                        if (prev.contains(pos)) continue;
+                        if (!inWindow(pos, prevBase)) continue; // wszedl do okna tylko dlatego, ze sie ruszasz
+                        if (eye.distanceTo(Vec3d.ofCenter(pos)) > 4.3) continue;
+                        fresh = pos;
+                        break;
+                    }
+                }
+                prev.clear();
+                prev.addAll(cur);
+                prevBase = base;
+
+                if (fresh == null || ignore > 0 || cooldown > 0 || mc.currentScreen != null) return;
+                int slot = bucketSlot(me);
+                if (slot == -1) return;
+                pickUpWater(mc, me, slot, Vec3d.ofCenter(fresh));
+                cooldown = 4;
+            }
         }
+
     );
 }

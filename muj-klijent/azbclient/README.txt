@@ -1,8 +1,3 @@
-azbclient - Fabric 1.21.4
-
-Budowanie (Java 21 + Gradle):
-1. Zainstaluj Java 21 i Gradle (albo skopiuj folder gradle/ i gradlew z szablonu z fabricmc.net/develop).
-2. W folderze projektu: gradle wrapper   (jesli nie masz gradlew)
-3. ./gradlew build        (Windows: gradlew.bat build)
-4. Gotowy mod: build/libs/azbclient-1.0.0.jar -> wrzuc do .minecraft/mods razem z Fabric API.
-5. W grze: Right Shift = menu.
+azbclient 1.8.0 - wgraj zawartosc tego folderu do repozytorium w folderze muj-klijent/azbclient (nadpisze stare pliki).
+Gotowy mod: azbclient-1.8.0.jar
+Menu: Right Shift. LPM = wlacz/wylacz modul, PPM = zmiana koloru (moduly z kolorowym kwadracikiem).
