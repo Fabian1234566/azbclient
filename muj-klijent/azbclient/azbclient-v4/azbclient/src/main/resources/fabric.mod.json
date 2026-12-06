@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "azbclient",
+  "version": "1.3.0",
+  "name": "azbclient",
+  "description": "Dark custom client (Right Shift menu).",
+  "environment": "client",
+  "entrypoints": { "client": ["pl.azb.client.AzbClient"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.4", "java": ">=21", "fabric-api": "*" }
+}
