@@ -20,3 +20,4 @@ jobs:
         with:
           name: azbclient-jar
           path: muj-klijent/azbclient/build/libs/*.jar
+
