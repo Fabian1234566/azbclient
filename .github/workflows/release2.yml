@@ -1,0 +1,29 @@
+name: release2
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  release2:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.12
+      - name: Find project
+        run: |
+          F=$(find . -path '*pl/azb/client/Colors.java' | head -1)
+          if [ -z "$F" ]; then echo "Colors.java NOT FOUND - nowe pliki nie sa w repozytorium"; find . -name '*.java'; exit 1; fi
+          ROOT=${F%/src/main/java/pl/azb/client/Colors.java}
+          echo "ROOT=$ROOT" >> $GITHUB_ENV
+      - run: gradle build
+        working-directory: ${{ env.ROOT }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v-${{ github.run_number }}
+          name: azbclient v${{ github.run_number }}
+          files: ${{ env.ROOT }}/build/libs/*.jar
