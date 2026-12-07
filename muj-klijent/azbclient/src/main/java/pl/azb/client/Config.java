@@ -29,12 +29,16 @@ public class Config {
             if (m.persist && p.containsKey(m.name)) {
                 m.enabled = Boolean.parseBoolean(p.getProperty(m.name));
             }
-            if (m.settingName != null && p.containsKey(m.name + ".value")) {
+            for (int i = 0; i < m.settings.size(); i++) {
+                String k = m.name + ".s." + i;
+                if (!p.containsKey(k)) continue;
                 try {
-                    float v = Float.parseFloat(p.getProperty(m.name + ".value"));
-                    m.value = Math.max(m.min, Math.min(m.max, v));
+                    Setting st = m.settings.get(i);
+                    float v = Float.parseFloat(p.getProperty(k));
+                    st.value = Math.max(st.min, Math.min(st.max, v));
                 } catch (NumberFormatException ignored) {}
             }
+            m.syncPrimary();
             if (m.hasColor && p.containsKey(m.name + ".color")) {
                 try { m.colorIndex = Integer.parseInt(p.getProperty(m.name + ".color")) % Colors.COUNT; }
                 catch (NumberFormatException ignored) {}
@@ -48,7 +52,9 @@ public class Config {
         for (Module m : ModuleManager.MODULES) {
             if (m.persist) p.setProperty(m.name, Boolean.toString(m.enabled));
             if (m.hasColor) p.setProperty(m.name + ".color", Integer.toString(m.colorIndex));
-            if (m.settingName != null) p.setProperty(m.name + ".value", Float.toString(m.value));
+            for (int i = 0; i < m.settings.size(); i++) {
+                p.setProperty(m.name + ".s." + i, Float.toString(m.settings.get(i).value));
+            }
         }
         try (OutputStream out = Files.newOutputStream(file())) {
             p.store(out, "azbclient");

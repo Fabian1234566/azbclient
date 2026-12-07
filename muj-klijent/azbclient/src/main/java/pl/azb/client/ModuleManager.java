@@ -7,6 +7,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.input.Input;
 import net.minecraft.client.network.OtherClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.option.Perspective;
 import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.gui.DrawContext;
@@ -681,6 +682,63 @@ public class ModuleManager {
                 }
             }
         },
+        // Freelook (kamera 360): TRZYMAJ klawisz Freelook (domyslnie Lewy Alt), kreccisz kamera dookola postaci, a postac patrzy dalej tam samo.
+        new Module("Freelook", RENDER) {
+            private OtherClientPlayerEntity cam;
+            private boolean active = false;
+            private float lockYaw, lockPitch, camYaw, camPitch;
+            private Perspective oldPersp;
+
+            @Override public void onFrame(MinecraftClient mc, float delta) {
+                ClientPlayerEntity me = mc.player;
+                boolean want = me != null && mc.world != null && mc.currentScreen == null
+                    && AzbClient.FREELOOK != null && AzbClient.FREELOOK.isPressed();
+                if (want && !active) start(mc, me);
+                else if (!want && active) stop(mc);
+                if (!active || me == null) return;
+                if (cam == null || cam.getWorld() != mc.world) { stop(mc); return; }
+                camYaw += me.getYaw() - lockYaw;
+                camPitch = Math.max(-90f, Math.min(90f, camPitch + (me.getPitch() - lockPitch)));
+                me.setYaw(lockYaw);
+                me.setPitch(lockPitch);
+                Vec3d p = me.getLerpedPos(delta);
+                cam.refreshPositionAndAngles(p.x, p.y, p.z, camYaw, camPitch);
+            }
+
+            private void start(MinecraftClient mc, ClientPlayerEntity me) {
+                cam = new OtherClientPlayerEntity(mc.world, me.getGameProfile());
+                lockYaw = me.getYaw();
+                lockPitch = me.getPitch();
+                camYaw = lockYaw;
+                camPitch = lockPitch;
+                cam.refreshPositionAndAngles(me.getX(), me.getY(), me.getZ(), camYaw, camPitch);
+                oldPersp = mc.options.getPerspective();
+                mc.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+                mc.setCameraEntity(cam);
+                active = true;
+            }
+
+            private void stop(MinecraftClient mc) {
+                if (mc.player != null) mc.setCameraEntity(mc.player);
+                if (oldPersp != null) mc.options.setPerspective(oldPersp);
+                cam = null;
+                active = false;
+            }
+
+            @Override protected void onDisable() {
+                if (active) stop(MinecraftClient.getInstance());
+            }
+        },
+        // Viewmodel: rozmiar i pozycja przedmiotu/reki w pierwszej osobie. Scale < 1 = male itemy.
+        // Kolkiem zmieniasz wartosc, srodkowym przyciskiem myszy przechodzisz do nastepnego ustawienia (Scale, X, Y, Z).
+        new Module("Viewmodel", RENDER) {
+            {
+                setting("Scale", 0.7f, 0.2f, 1.5f, 0.05f);
+                setting("X (bok)", 0.0f, -1.0f, 1.0f, 0.05f);
+                setting("Y (gora/dol)", 0.0f, -1.0f, 1.0f, 0.05f);
+                setting("Z (przod/tyl)", 0.0f, -1.0f, 1.0f, 0.05f);
+            }
+        },
         new Module("Fullbright", RENDER) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player == null) return;
@@ -752,6 +810,27 @@ public class ModuleManager {
         },
         // No Push: inni gracze i moby nie odpychaja Cie (logika w mixinie EntityMixin).
         new Module("No Push", MOVEMENT) { },
+        // Speed: szybsze chodzenie. Multiplier = ile razy szybciej niz zwykly sprint. Antycheaty to wykrywaja.
+        new Module("Speed", MOVEMENT) {
+            { setting("Multiplier", 1.5f, 1.0f, 5.0f, 0.1f); }
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.currentScreen != null || me.getAbilities().flying || me.isGliding()
+                    || me.isTouchingWater() || me.hasVehicle()) return;
+                float f = me.input.movementForward;
+                float sd = me.input.movementSideways;
+                if (f == 0f && sd == 0f) return;
+                double yaw = Math.toRadians(me.getYaw());
+                double sin = Math.sin(yaw), cos = Math.cos(yaw);
+                double mx = sd * cos - f * sin;
+                double mz = f * cos + sd * sin;
+                double len = Math.sqrt(mx * mx + mz * mz);
+                if (len < 1.0E-4) return;
+                double speed = 0.2806 * value;
+                Vec3d v = me.getVelocity();
+                me.setVelocity(mx / len * speed, v.y, mz / len * speed);
+            }
+        },
         new Module("Toggle Sprint", MOVEMENT) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player != null && mc.player.input.hasForwardMovement()) mc.player.setSprinting(true);
@@ -1032,6 +1111,7 @@ public class ModuleManager {
 
     public static final Module NO_PUSH = find("No Push");
     public static final Module STRETCH = find("Stretched Res");
+    public static final Module VIEWMODEL = find("Viewmodel");
 
     private static Module find(String n) {
         for (Module m : MODULES) if (m.name.equals(n)) return m;

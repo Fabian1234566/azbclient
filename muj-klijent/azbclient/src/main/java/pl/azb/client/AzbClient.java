@@ -12,12 +12,17 @@ import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 
 public class AzbClient implements ClientModInitializer {
+    public static KeyBinding FREELOOK;
+
     @Override
     public void onInitializeClient() {
         Config.load();
 
         KeyBinding gui = KeyBindingHelper.registerKeyBinding(
             new KeyBinding("key.azbclient.gui", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "category.azbclient"));
+
+        FREELOOK = KeyBindingHelper.registerKeyBinding(
+            new KeyBinding("key.azbclient.freelook", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, "category.azbclient"));
 
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onPreTick(mc);
@@ -41,6 +46,8 @@ public class AzbClient implements ClientModInitializer {
         HudRenderCallback.EVENT.register((ctx, tick) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             Hud.reset();
+            float frameDelta = tick.getTickDelta(true);
+            for (Module m : ModuleManager.MODULES) if (m.enabled) m.onFrame(mc, frameDelta);
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onHud(ctx, mc);
         });
     }

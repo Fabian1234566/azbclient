@@ -44,7 +44,7 @@ public class ClickGui extends Screen {
         // logo + podpowiedz
         Draw.gradientText(ctx, textRenderer, "azbclient", x0, 12 + slide, 0f);
         int hx = x0 + textRenderer.getWidth("azbclient") + 12;
-        ctx.drawText(textRenderer, "LPM: wlacz   PPM: kolor   Kolko: ustawienia   Logo: motyw", hx, 12 + slide,
+        ctx.drawText(textRenderer, "LPM: wlacz   PPM: kolor   Kolko: ustawienia   Srodkowy: nastepne   Logo: motyw", hx, 12 + slide,
             Draw.alpha(0xFF8F88A5, ease), false);
         Draw.hbar(ctx, x0, 24 + slide, textRenderer.getWidth("azbclient"), 1,
             Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
@@ -94,12 +94,25 @@ public class ClickGui extends Screen {
             }
         }
 
-        if (hovered != null && hovered.settingName != null) {
-            String tip = hovered.settingName + ": " + hovered.valueText() + "   (kolko myszy)";
-            int tw = textRenderer.getWidth(tip);
-            Draw.shadow(ctx, mx + 8, my + 8, tw + 10, 14, 4);
-            Draw.rect(ctx, mx + 8, my + 8, tw + 10, 14, 4, 0xF00B0016);
-            ctx.drawText(textRenderer, tip, mx + 13, my + 12, 0xFFFFFFFF, false);
+        if (hovered != null && !hovered.settings.isEmpty()) {
+            int n = hovered.settings.size();
+            String[] lines = new String[n];
+            int tw = 0;
+            for (int i = 0; i < n; i++) {
+                Setting st = hovered.settings.get(i);
+                lines[i] = (i == hovered.selected ? "> " : "  ") + st.name + ": " + st.text();
+                tw = Math.max(tw, textRenderer.getWidth(lines[i]));
+            }
+            String foot = n > 1 ? "kolko: zmien   srodkowy: nastepne" : "kolko: zmien";
+            tw = Math.max(tw, textRenderer.getWidth(foot));
+            int th = n * 11 + 20;
+            Draw.shadow(ctx, mx + 8, my + 8, tw + 12, th, 4);
+            Draw.rect(ctx, mx + 8, my + 8, tw + 12, th, 4, 0xF00B0016);
+            for (int i = 0; i < n; i++) {
+                ctx.drawText(textRenderer, lines[i], mx + 14, my + 13 + i * 11,
+                    i == hovered.selected ? Colors.accent(0f) : 0xFFFFFFFF, false);
+            }
+            ctx.drawText(textRenderer, foot, mx + 14, my + 13 + n * 11 + 3, 0xFF8F88A5, false);
         }
     }
 
@@ -134,6 +147,14 @@ public class ClickGui extends Screen {
     public boolean mouseClicked(double mx, double my, int button) {
         int pw = panelW();
         int x0 = x0();
+
+        if (button == 2) {
+            Module mm = moduleAt(mx, my);
+            if (mm != null && mm.settings.size() > 1) {
+                mm.nextSetting();
+                return true;
+            }
+        }
 
         if (button == 0 && mx >= x0 && mx <= x0 + textRenderer.getWidth("azbclient") && my >= 8 && my <= 22) {
             Colors.themeIndex = (Colors.themeIndex + 1) % Colors.COUNT;
