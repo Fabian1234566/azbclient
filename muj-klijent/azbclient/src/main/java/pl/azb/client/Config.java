@@ -29,6 +29,12 @@ public class Config {
             if (m.persist && p.containsKey(m.name)) {
                 m.enabled = Boolean.parseBoolean(p.getProperty(m.name));
             }
+            if (m.settingName != null && p.containsKey(m.name + ".value")) {
+                try {
+                    float v = Float.parseFloat(p.getProperty(m.name + ".value"));
+                    m.value = Math.max(m.min, Math.min(m.max, v));
+                } catch (NumberFormatException ignored) {}
+            }
             if (m.hasColor && p.containsKey(m.name + ".color")) {
                 try { m.colorIndex = Integer.parseInt(p.getProperty(m.name + ".color")) % Colors.COUNT; }
                 catch (NumberFormatException ignored) {}
@@ -42,6 +48,7 @@ public class Config {
         for (Module m : ModuleManager.MODULES) {
             if (m.persist) p.setProperty(m.name, Boolean.toString(m.enabled));
             if (m.hasColor) p.setProperty(m.name + ".color", Integer.toString(m.colorIndex));
+            if (m.settingName != null) p.setProperty(m.name + ".value", Float.toString(m.value));
         }
         try (OutputStream out = Files.newOutputStream(file())) {
             p.store(out, "azbclient");

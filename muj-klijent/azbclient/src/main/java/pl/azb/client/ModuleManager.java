@@ -4,6 +4,11 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.ButtonBlock;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.input.Input;
+import net.minecraft.client.network.OtherClientPlayerEntity;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
+import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.network.PlayerListEntry;
@@ -41,6 +46,14 @@ public class ModuleManager {
     private static final Module.Category MOVEMENT = Module.Category.MOVEMENT;
     private static final Module.Category MISC = Module.Category.MISC;
     private static final Module.Category COMBAT = Module.Category.COMBAT;
+
+    /** Miejsce, w ktorym gracz sie wylogowal (Logout Spots). */
+    public static class Spot {
+        public java.util.UUID uuid;
+        public String name;
+        public double x, y, z;
+        public long time;
+    }
 
     // ostatnio uderzony cel (ustawiane w AzbClient)
     public static Entity target;
@@ -534,6 +547,140 @@ public class ModuleManager {
                 }
             }
         },
+        // Freecam: kamera odlacza sie od postaci. WASD / Spacja / Shift = lot kamera, postac stoi w miejscu.
+        new Module("Freecam", RENDER) {
+            private Input savedInput;
+            private OtherClientPlayerEntity cam;
+            { persist = false; setting("Speed", 0.6f, 0.1f, 3.0f, 0.1f); }
+
+            @Override protected void onEnable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.player == null || mc.world == null) { enabled = false; return; }
+                cam = new OtherClientPlayerEntity(mc.world, mc.player.getGameProfile());
+                cam.refreshPositionAndAngles(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                    mc.player.getYaw(), mc.player.getPitch());
+                savedInput = mc.player.input;
+                mc.player.input = new Input();
+                mc.setCameraEntity(cam);
+            }
+
+            @Override protected void onDisable() {
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.player != null) {
+                    if (savedInput != null) mc.player.input = savedInput;
+                    mc.setCameraEntity(mc.player);
+                }
+                cam = null;
+                savedInput = null;
+            }
+
+            @Override public void onTick(MinecraftClient mc) {
+                if (cam == null) return;
+                if (mc.player == null || mc.world == null || cam.getWorld() != mc.world) {
+                    setEnabled(false);
+                    return;
+                }
+                float yaw = mc.player.getYaw(), pitch = mc.player.getPitch();
+                Vec3d move = Vec3d.ZERO;
+                if (mc.currentScreen == null) {
+                    long h = mc.getWindow().getHandle();
+                    Vec3d look = Vec3d.fromPolar(pitch, yaw);
+                    Vec3d flat = Vec3d.fromPolar(0f, yaw);
+                    Vec3d right = new Vec3d(-flat.z, 0.0, flat.x);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_W)) move = move.add(look);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_S)) move = move.subtract(look);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_D)) move = move.add(right);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_A)) move = move.subtract(right);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_SPACE)) move = move.add(0.0, 1.0, 0.0);
+                    if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_LEFT_SHIFT)) move = move.add(0.0, -1.0, 0.0);
+                    if (move.lengthSquared() > 0.0) move = move.normalize().multiply(value);
+                }
+                cam.refreshPositionAndAngles(cam.getX() + move.x, cam.getY() + move.y, cam.getZ() + move.z, yaw, pitch);
+            }
+        },
+        // Stretched Res: rozciagniecie obrazu jak w 4:3 (kolkiem zmieniasz format: 1.33 = 4:3, 1.25 = 5:4).
+        new Module("Stretched Res", RENDER) {
+            { setting("Ratio", 1.33f, 0.5f, 2.0f, 0.05f); }
+        },
+        // Logout Spots: zapamietuje, gdzie gracz zniknal po wylogowaniu. Kolorowy slup czastek + lista na HUD.
+        new Module("Logout Spots", RENDER) {
+            private final java.util.Map<java.util.UUID, Spot> last = new java.util.HashMap<>();
+            private final java.util.List<Spot> spots = new java.util.ArrayList<>();
+            private Object world = null;
+            private int t = 0;
+            { enabled = false; hasColor = true; colorIndex = 1; }
+
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.world == null || mc.player == null || mc.getNetworkHandler() == null) {
+                    last.clear();
+                    spots.clear();
+                    world = null;
+                    return;
+                }
+                if (world != mc.world) {
+                    last.clear();
+                    spots.clear();
+                    world = mc.world;
+                }
+                long now = System.currentTimeMillis();
+                java.util.Set<java.util.UUID> inWorld = new java.util.HashSet<>();
+                for (var p : mc.world.getPlayers()) {
+                    if (p == mc.player) continue;
+                    java.util.UUID id = p.getUuid();
+                    inWorld.add(id);
+                    Spot s = last.get(id);
+                    if (s == null) {
+                        s = new Spot();
+                        s.uuid = id;
+                        last.put(id, s);
+                    }
+                    s.name = p.getName().getString();
+                    s.x = p.getX();
+                    s.y = p.getY();
+                    s.z = p.getZ();
+                    s.time = now;
+                    spots.removeIf(o -> o.uuid.equals(id));
+                }
+                java.util.Iterator<java.util.Map.Entry<java.util.UUID, Spot>> it = last.entrySet().iterator();
+                while (it.hasNext()) {
+                    java.util.Map.Entry<java.util.UUID, Spot> e = it.next();
+                    if (inWorld.contains(e.getKey())) continue;
+                    Spot s = e.getValue();
+                    boolean online = mc.getNetworkHandler().getPlayerListEntry(e.getKey()) != null;
+                    if (!online) {
+                        if (now - s.time < 3000L) {
+                            s.time = now;
+                            spots.add(s);
+                            if (spots.size() > 10) spots.remove(0);
+                        }
+                        it.remove();
+                    } else if (now - s.time > 60000L) {
+                        it.remove();
+                    }
+                }
+                spots.removeIf(o -> now - o.time > 600000L);
+
+                if (++t % 6 == 0) {
+                    for (Spot o : spots) {
+                        for (int i = 0; i < 8; i++) {
+                            mc.world.addParticle(new DustParticleEffect(color(i * 0.05f), 1.2f),
+                                o.x, o.y + i * 0.4, o.z, 0, 0, 0);
+                        }
+                    }
+                }
+            }
+
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                long now = System.currentTimeMillis();
+                for (Spot o : spots) {
+                    long sec = (now - o.time) / 1000L;
+                    long dist = Math.round(mc.player.getPos().distanceTo(new Vec3d(o.x, o.y, o.z)));
+                    Hud.line(ctx, mc, "Logout: " + o.name + "  " + Math.round(o.x) + " " + Math.round(o.y) + " "
+                        + Math.round(o.z) + "  (" + dist + "m, " + sec + "s)", 0xFF000000 | color());
+                }
+            }
+        },
         new Module("Fullbright", RENDER) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player == null) return;
@@ -548,11 +695,11 @@ public class ModuleManager {
         },
         new Module("Zoom", RENDER) {
             private int old = 70;
-            { persist = false; }
+            { persist = false; setting("FOV", 30f, 10f, 60f, 5f); }
             @Override protected void onEnable() {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 old = mc.options.getFov().getValue();
-                mc.options.getFov().setValue(30);
+                mc.options.getFov().setValue((int) value);
             }
             @Override protected void onDisable() {
                 MinecraftClient.getInstance().options.getFov().setValue(old);
@@ -603,6 +750,8 @@ public class ModuleManager {
                 cooldown = 5;
             }
         },
+        // No Push: inni gracze i moby nie odpychaja Cie (logika w mixinie EntityMixin).
+        new Module("No Push", MOVEMENT) { },
         new Module("Toggle Sprint", MOVEMENT) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player != null && mc.player.input.hasForwardMovement()) mc.player.setSprinting(true);
@@ -628,6 +777,30 @@ public class ModuleManager {
         },
 
         // ---------- MISC ----------
+        // Fast Break: dodatkowe aktualizacje lamania bloku co tick. Speed = ile razy szybciej (1-6).
+        // Uwaga: zwykly serwer zatwierdza zlamanie dopiero po ok. 70% normalnego czasu, wiec wartosci > 1.4 maja sens glownie na luznych serwerach.
+        new Module("Fast Break", MISC) {
+            { setting("Speed", 2f, 1f, 6f, 1f); }
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null || mc.interactionManager == null || mc.currentScreen != null) return;
+                if (!mc.options.attackKey.isPressed()) return;
+                if (!(mc.crosshairTarget instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
+                int extra = Math.round(value) - 1;
+                for (int i = 0; i < extra; i++) {
+                    mc.interactionManager.updateBlockBreakingProgress(hit.getBlockPos(), hit.getSide());
+                }
+            }
+        },
+        // Mine Through: celownik ignoruje graczy/moby - kopiesz blok za nimi (gracza wtedy nie uderzysz).
+        new Module("Mine Through", MISC) {
+            @Override public void onPreTick(MinecraftClient mc) {
+                if (mc.player == null || mc.currentScreen != null) return;
+                HitResult t = mc.crosshairTarget;
+                if (t == null || t.getType() != HitResult.Type.ENTITY) return;
+                HitResult r = mc.player.raycast(4.5, 1.0f, false);
+                if (r.getType() == HitResult.Type.BLOCK) mc.crosshairTarget = r;
+            }
+        },
         new Module("Auto Respawn", MISC) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player != null && mc.player.isDead()) mc.player.requestRespawn();
@@ -694,6 +867,21 @@ public class ModuleManager {
                 me.getInventory().selectedSlot = slot;
                 mc.interactionManager.interactItem(me, Hand.MAIN_HAND);
                 me.getInventory().selectedSlot = old;
+            }
+        },
+        // Auto Clicker: trzymasz LPM na graczu/mobie, a mod klika w ustawionym tempie (CPS).
+        // Stale tempo, bez losowania. Zbyt szybkie klikanie obniza obrazenia (cooldown ataku) i na wielu serwerach daje bana.
+        new Module("Auto Clicker", COMBAT) {
+            private float acc = 0f;
+            { setting("CPS", 8f, 1f, 20f, 1f); }
+            @Override public void onTick(MinecraftClient mc) {
+                if (mc.player == null || mc.currentScreen != null || !mc.options.attackKey.isPressed()) { acc = 0f; return; }
+                if (mc.crosshairTarget == null || mc.crosshairTarget.getType() != HitResult.Type.ENTITY) { acc = 0f; return; }
+                acc += value / 20f;
+                while (acc >= 1f) {
+                    acc -= 1f;
+                    KeyBinding.onKeyPressed(InputUtil.fromTranslationKey(mc.options.attackKey.getBoundKeyTranslationKey()));
+                }
             }
         },
         // Gdy ktos postawi wode obok Ciebie (nowe zrodlo wody w zasiegu reki) - zbiera ja Twoim wiadrem.
@@ -841,4 +1029,12 @@ public class ModuleManager {
         }
 
     );
+
+    public static final Module NO_PUSH = find("No Push");
+    public static final Module STRETCH = find("Stretched Res");
+
+    private static Module find(String n) {
+        for (Module m : MODULES) if (m.name.equals(n)) return m;
+        return null;
+    }
 }

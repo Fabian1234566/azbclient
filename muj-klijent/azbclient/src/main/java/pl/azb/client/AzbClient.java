@@ -19,6 +19,10 @@ public class AzbClient implements ClientModInitializer {
         KeyBinding gui = KeyBindingHelper.registerKeyBinding(
             new KeyBinding("key.azbclient.gui", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "category.azbclient"));
 
+        ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+            for (Module m : ModuleManager.MODULES) if (m.enabled) m.onPreTick(mc);
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (gui.wasPressed()) mc.setScreen(new ClickGui());
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onTick(mc);

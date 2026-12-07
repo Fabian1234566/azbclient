@@ -12,6 +12,25 @@ public abstract class Module {
     public boolean enabled;
     public boolean persist = true;
     public boolean hasColor = false;
+
+    // opcjonalne ustawienie liczbowe (zmieniasz kolkiem myszy w menu)
+    public String settingName = null;
+    public float value, min, max, step;
+
+    protected void setting(String name, float v, float mn, float mx, float st) {
+        settingName = name; value = v; min = mn; max = mx; step = st;
+    }
+
+    public void adjust(int dir) {
+        if (settingName == null) return;
+        float v = Math.round((value + dir * step) * 100f) / 100f;
+        value = Math.max(min, Math.min(max, v));
+    }
+
+    public String valueText() {
+        if (settingName == null) return "";
+        return value == Math.rint(value) ? Integer.toString((int) value) : String.format("%.2f", value);
+    }
     public float anim = 0f;
     public int colorIndex = 0;
 
@@ -34,6 +53,7 @@ public abstract class Module {
     protected void onEnable() {}
     protected void onDisable() {}
     public void onTick(MinecraftClient mc) {}
+    public void onPreTick(MinecraftClient mc) {}
     public void onHud(DrawContext ctx, MinecraftClient mc) {}
     public void onHit(MinecraftClient mc, Entity target) {}
 }

@@ -7,6 +7,7 @@ import net.minecraft.text.Text;
 public class ClickGui extends Screen {
     private static final int ROW = 16, HEAD = 18, GAP = 6, Y0 = 36;
     private final long openTime = System.currentTimeMillis();
+    private Module hovered;
 
     public ClickGui() {
         super(Text.literal("azbclient"));
@@ -30,6 +31,7 @@ public class ClickGui extends Screen {
 
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
+        hovered = null;
         float open = Math.min(1f, (System.currentTimeMillis() - openTime) / 240f);
         float ease = 1f - (1f - open) * (1f - open);
         int slide = (int) ((1f - ease) * 16f);
@@ -42,7 +44,7 @@ public class ClickGui extends Screen {
         // logo + podpowiedz
         Draw.gradientText(ctx, textRenderer, "azbclient", x0, 12 + slide, 0f);
         int hx = x0 + textRenderer.getWidth("azbclient") + 12;
-        ctx.drawText(textRenderer, "LPM: wlacz    PPM: kolor    klik w logo: motyw", hx, 12 + slide,
+        ctx.drawText(textRenderer, "LPM: wlacz   PPM: kolor   Kolko: ustawienia   Logo: motyw", hx, 12 + slide,
             Draw.alpha(0xFF8F88A5, ease), false);
         Draw.hbar(ctx, x0, 24 + slide, textRenderer.getWidth("azbclient"), 1,
             Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
@@ -68,6 +70,7 @@ public class ClickGui extends Screen {
             for (Module m : ModuleManager.MODULES) {
                 if (m.category != cats[ci]) continue;
                 boolean hover = mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2;
+                if (hover) hovered = m;
                 m.anim += ((m.enabled ? 1f : 0f) - m.anim) * 0.22f;
 
                 int bg = Draw.lerp(hover ? 0xFF251C37 : 0xFF181222, 0xFF2D2050, m.anim);
@@ -84,9 +87,47 @@ public class ClickGui extends Screen {
                 if (m.hasColor) {
                     Draw.rect(ctx, tx - 12, ty, 8, 8, 3, Draw.alpha(0xFF000000 | m.color(), ease));
                 }
+                if (m.settingName != null) {
+                    Draw.rect(ctx, tx - (m.hasColor ? 18 : 6), ty + 2, 3, 4, 1, Draw.alpha(Colors.accent(ci * 0.12f), ease));
+                }
                 ry += ROW;
             }
         }
+
+        if (hovered != null && hovered.settingName != null) {
+            String tip = hovered.settingName + ": " + hovered.valueText() + "   (kolko myszy)";
+            int tw = textRenderer.getWidth(tip);
+            Draw.shadow(ctx, mx + 8, my + 8, tw + 10, 14, 4);
+            Draw.rect(ctx, mx + 8, my + 8, tw + 10, 14, 4, 0xF00B0016);
+            ctx.drawText(textRenderer, tip, mx + 13, my + 12, 0xFFFFFFFF, false);
+        }
+    }
+
+    private Module moduleAt(double mx, double my) {
+        int pw = panelW();
+        int x0 = x0();
+        Module.Category[] cats = Module.Category.values();
+        for (int ci = 0; ci < cats.length; ci++) {
+            int x = x0 + ci * (pw + GAP);
+            int ry = Y0 + HEAD + 3;
+            for (Module m : ModuleManager.MODULES) {
+                if (m.category != cats[ci]) continue;
+                if (mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2) return m;
+                ry += ROW;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        Module m = moduleAt(mx, my);
+        if (m != null && m.settingName != null) {
+            m.adjust(vertical > 0 ? 1 : -1);
+            Config.save();
+            return true;
+        }
+        return super.mouseScrolled(mx, my, horizontal, vertical);
     }
 
     @Override
