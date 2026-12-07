@@ -135,6 +135,19 @@ public class ModuleManager {
         me.setPitch(oldPitch);
     }
 
+    /** Ustawia byt (kamere) w miejscu i zeruje "poprzednie" wartosci, zeby kamera nie interpolowala od starej pozycji/obrotu. */
+    private static void place(Entity e, double x, double y, double z, float yaw, float pitch) {
+        e.refreshPositionAndAngles(x, y, z, yaw, pitch);
+        e.prevYaw = yaw;
+        e.prevPitch = pitch;
+        e.prevX = x;
+        e.prevY = y;
+        e.prevZ = z;
+        e.lastRenderX = x;
+        e.lastRenderY = y;
+        e.lastRenderZ = z;
+    }
+
     private static final int PURPLE = 0xFFB388FF;
     private static final int WHITE = 0xFFFFFFFF;
 
@@ -548,18 +561,20 @@ public class ModuleManager {
                 }
             }
         },
-        // Freecam: kamera odlacza sie od postaci. WASD / Spacja / Shift = lot kamera, postac stoi w miejscu.
+        // Freecam: kamera odlacza sie od postaci. WASD / Spacja / Shift = lot (Ctrl = x3), postac stoi w miejscu.
+        // Speed = bloki na tick (1.5 = ok. 30 blokow/s). Prawy przycisk myszy na module w menu otwiera suwak.
         new Module("Freecam", RENDER) {
             private Input savedInput;
             private OtherClientPlayerEntity cam;
-            { persist = false; setting("Speed", 0.6f, 0.1f, 3.0f, 0.1f); }
+            private ClientPlayerEntity owner;
+            { persist = false; setting("Speed", 1.5f, 0.1f, 10.0f, 0.1f); }
 
             @Override protected void onEnable() {
                 MinecraftClient mc = MinecraftClient.getInstance();
                 if (mc.player == null || mc.world == null) { enabled = false; return; }
+                owner = mc.player;
                 cam = new OtherClientPlayerEntity(mc.world, mc.player.getGameProfile());
-                cam.refreshPositionAndAngles(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
-                    mc.player.getYaw(), mc.player.getPitch());
+                place(cam, mc.player.getX(), mc.player.getY(), mc.player.getZ(), mc.player.getYaw(), mc.player.getPitch());
                 savedInput = mc.player.input;
                 mc.player.input = new Input();
                 mc.setCameraEntity(cam);
@@ -567,17 +582,16 @@ public class ModuleManager {
 
             @Override protected void onDisable() {
                 MinecraftClient mc = MinecraftClient.getInstance();
-                if (mc.player != null) {
-                    if (savedInput != null) mc.player.input = savedInput;
-                    mc.setCameraEntity(mc.player);
-                }
+                if (owner != null && savedInput != null) owner.input = savedInput;
+                if (mc.player != null) mc.setCameraEntity(mc.player);
                 cam = null;
                 savedInput = null;
+                owner = null;
             }
 
-            @Override public void onTick(MinecraftClient mc) {
+            @Override public void onFrame(MinecraftClient mc, float delta) {
                 if (cam == null) return;
-                if (mc.player == null || mc.world == null || cam.getWorld() != mc.world) {
+                if (mc.player == null || mc.world == null || mc.player != owner || cam.getWorld() != mc.world) {
                     setEnabled(false);
                     return;
                 }
@@ -594,9 +608,13 @@ public class ModuleManager {
                     if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_A)) move = move.subtract(right);
                     if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_SPACE)) move = move.add(0.0, 1.0, 0.0);
                     if (InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_LEFT_SHIFT)) move = move.add(0.0, -1.0, 0.0);
-                    if (move.lengthSquared() > 0.0) move = move.normalize().multiply(value);
+                    if (move.lengthSquared() > 0.0) {
+                        double boost = InputUtil.isKeyPressed(h, GLFW.GLFW_KEY_LEFT_CONTROL) ? 3.0 : 1.0;
+                        double dt = mc.getRenderTickCounter().getLastFrameDuration();
+                        move = move.normalize().multiply(value * boost * dt);
+                    }
                 }
-                cam.refreshPositionAndAngles(cam.getX() + move.x, cam.getY() + move.y, cam.getZ() + move.z, yaw, pitch);
+                place(cam, cam.getX() + move.x, cam.getY() + move.y, cam.getZ() + move.z, yaw, pitch);
             }
         },
         // Stretched Res: rozciagniecie obrazu jak w 4:3 (kolkiem zmieniasz format: 1.33 = 4:3, 1.25 = 5:4).
@@ -688,6 +706,7 @@ public class ModuleManager {
             private boolean active = false;
             private float lockYaw, lockPitch, camYaw, camPitch;
             private Perspective oldPersp;
+            { enabled = true; }
 
             @Override public void onFrame(MinecraftClient mc, float delta) {
                 ClientPlayerEntity me = mc.player;
@@ -702,7 +721,7 @@ public class ModuleManager {
                 me.setYaw(lockYaw);
                 me.setPitch(lockPitch);
                 Vec3d p = me.getLerpedPos(delta);
-                cam.refreshPositionAndAngles(p.x, p.y, p.z, camYaw, camPitch);
+                place(cam, p.x, p.y, p.z, camYaw, camPitch);
             }
 
             private void start(MinecraftClient mc, ClientPlayerEntity me) {
@@ -711,7 +730,7 @@ public class ModuleManager {
                 lockPitch = me.getPitch();
                 camYaw = lockYaw;
                 camPitch = lockPitch;
-                cam.refreshPositionAndAngles(me.getX(), me.getY(), me.getZ(), camYaw, camPitch);
+                place(cam, me.getX(), me.getY(), me.getZ(), camYaw, camPitch);
                 oldPersp = mc.options.getPerspective();
                 mc.options.setPerspective(Perspective.THIRD_PERSON_BACK);
                 mc.setCameraEntity(cam);

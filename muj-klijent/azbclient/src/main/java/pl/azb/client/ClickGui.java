@@ -4,10 +4,23 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class ClickGui extends Screen {
     private static final int ROW = 16, HEAD = 18, GAP = 6, Y0 = 36;
     private final long openTime = System.currentTimeMillis();
-    private Module hovered;
+
+    /** Jedno klikalne pole: modul (0), suwak ustawienia (1) albo wybor koloru (2). */
+    private static class Cell {
+        int kind;
+        Module m;
+        int idx, x, y, w, h, ci;
+    }
+
+    private final List<Cell> cells = new ArrayList<>();
+    private final int[] panelBottom = new int[Module.Category.values().length];
+    private Cell dragging = null;
 
     public ClickGui() {
         super(Text.literal("azbclient"));
@@ -29,9 +42,49 @@ public class ClickGui extends Screen {
         return s.charAt(0) + s.substring(1).toLowerCase();
     }
 
+    private Cell cell(int kind, Module m, int idx, int x, int y, int w, int h, int ci) {
+        Cell c = new Cell();
+        c.kind = kind; c.m = m; c.idx = idx; c.x = x; c.y = y; c.w = w; c.h = h; c.ci = ci;
+        return c;
+    }
+
+    private void layout() {
+        cells.clear();
+        int pw = panelW();
+        int x0 = x0();
+        Module.Category[] cats = Module.Category.values();
+        for (int ci = 0; ci < cats.length; ci++) {
+            int x = x0 + ci * (pw + GAP);
+            int y = Y0 + HEAD + 3;
+            for (Module m : ModuleManager.MODULES) {
+                if (m.category != cats[ci]) continue;
+                cells.add(cell(0, m, 0, x + 3, y, pw - 6, ROW - 2, ci));
+                y += ROW;
+                if (m.expanded) {
+                    for (int i = 0; i < m.settings.size(); i++) {
+                        cells.add(cell(1, m, i, x + 7, y, pw - 14, ROW - 2, ci));
+                        y += ROW;
+                    }
+                    if (m.hasColor) {
+                        cells.add(cell(2, m, 0, x + 7, y, pw - 14, ROW - 2, ci));
+                        y += ROW;
+                    }
+                }
+            }
+            panelBottom[ci] = y + 3;
+        }
+    }
+
+    private Cell cellAt(double mx, double my) {
+        for (Cell c : cells) {
+            if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my < c.y + c.h) return c;
+        }
+        return null;
+    }
+
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
-        hovered = null;
+        layout();
         float open = Math.min(1f, (System.currentTimeMillis() - openTime) / 240f);
         float ease = 1f - (1f - open) * (1f - open);
         int slide = (int) ((1f - ease) * 16f);
@@ -41,10 +94,9 @@ public class ClickGui extends Screen {
         int pw = panelW();
         int x0 = x0();
 
-        // logo + podpowiedz
         Draw.gradientText(ctx, textRenderer, "azbclient", x0, 12 + slide, 0f);
         int hx = x0 + textRenderer.getWidth("azbclient") + 12;
-        ctx.drawText(textRenderer, "LPM: wlacz   PPM: kolor   Kolko: ustawienia   Srodkowy: nastepne   Logo: motyw", hx, 12 + slide,
+        ctx.drawText(textRenderer, "LPM: wlacz   PPM: ustawienia (suwaki, kolor)   Logo: motyw", hx, 12 + slide,
             Draw.alpha(0xFF8F88A5, ease), false);
         Draw.hbar(ctx, x0, 24 + slide, textRenderer.getWidth("azbclient"), 1,
             Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
@@ -53,10 +105,7 @@ public class ClickGui extends Screen {
         for (int ci = 0; ci < cats.length; ci++) {
             int x = x0 + ci * (pw + GAP);
             int y = Y0 + slide;
-            int rows = 0;
-            for (Module m : ModuleManager.MODULES) if (m.category == cats[ci]) rows++;
-            int ph = HEAD + rows * ROW + 6;
-
+            int ph = panelBottom[ci] - Y0;
             Draw.shadow(ctx, x, y, pw, ph, 6);
             Draw.rect(ctx, x, y, pw, ph, 6, Draw.alpha(0xF2110C1A, ease));
             Draw.rect(ctx, x, y, pw, HEAD, 6, Draw.alpha(0xFF1D1330, ease));
@@ -65,124 +114,126 @@ public class ClickGui extends Screen {
                 Draw.alpha(0xFFFFFFFF, ease), true);
             Draw.hbar(ctx, x + 6, y + HEAD - 2, pw - 12, 1,
                 Draw.alpha(Colors.accent(ci * 0.12f), ease), Draw.alpha(Colors.accent(ci * 0.12f + 0.2f), ease));
-
-            int ry = y + HEAD + 3;
-            for (Module m : ModuleManager.MODULES) {
-                if (m.category != cats[ci]) continue;
-                boolean hover = mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2;
-                if (hover) hovered = m;
-                m.anim += ((m.enabled ? 1f : 0f) - m.anim) * 0.22f;
-
-                int bg = Draw.lerp(hover ? 0xFF251C37 : 0xFF181222, 0xFF2D2050, m.anim);
-                Draw.rect(ctx, x + 3, ry, pw - 6, ROW - 2, 4, Draw.alpha(bg, ease));
-                if (m.anim > 0.03f) {
-                    Draw.rect(ctx, x + 3, ry + 3, 2, ROW - 8, 1, Draw.alpha(Colors.accent(ci * 0.12f), m.anim * ease));
-                }
-                int tc = Draw.lerp(0xFF9A93AD, 0xFFFFFFFF, m.anim);
-                int ty = ry + (ROW - 2 - 8) / 2;
-                ctx.drawText(textRenderer, m.name, x + 9, ty, Draw.alpha(tc, ease), false);
-
-                int tx = x + pw - 3 - 21;
-                Draw.toggle(ctx, tx, ty, m.anim, Colors.accent(ci * 0.12f), ease);
-                if (m.hasColor) {
-                    Draw.rect(ctx, tx - 12, ty, 8, 8, 3, Draw.alpha(0xFF000000 | m.color(), ease));
-                }
-                if (m.settingName != null) {
-                    Draw.rect(ctx, tx - (m.hasColor ? 18 : 6), ty + 2, 3, 4, 1, Draw.alpha(Colors.accent(ci * 0.12f), ease));
-                }
-                ry += ROW;
-            }
         }
 
-        if (hovered != null && !hovered.settings.isEmpty()) {
-            int n = hovered.settings.size();
-            String[] lines = new String[n];
-            int tw = 0;
-            for (int i = 0; i < n; i++) {
-                Setting st = hovered.settings.get(i);
-                lines[i] = (i == hovered.selected ? "> " : "  ") + st.name + ": " + st.text();
-                tw = Math.max(tw, textRenderer.getWidth(lines[i]));
+        for (Cell c : cells) drawCell(ctx, c, mx, my, ease, slide);
+    }
+
+    private void drawCell(DrawContext ctx, Cell c, int mx, int my, float ease, int slide) {
+        int x = c.x, y = c.y + slide, w = c.w, h = c.h;
+        boolean hover = mx >= x && mx <= x + w && my >= y && my < y + h;
+        int ty = y + (h - 8) / 2;
+        Module m = c.m;
+
+        if (c.kind == 0) {
+            m.anim += ((m.enabled ? 1f : 0f) - m.anim) * 0.22f;
+            int bg = Draw.lerp(hover ? 0xFF251C37 : 0xFF181222, 0xFF2D2050, m.anim);
+            Draw.rect(ctx, x, y, w, h, 4, Draw.alpha(bg, ease));
+            if (m.anim > 0.03f) {
+                Draw.rect(ctx, x, y + 3, 2, h - 6, 1, Draw.alpha(Colors.accent(c.ci * 0.12f), m.anim * ease));
             }
-            String foot = n > 1 ? "kolko: zmien   srodkowy: nastepne" : "kolko: zmien";
-            tw = Math.max(tw, textRenderer.getWidth(foot));
-            int th = n * 11 + 20;
-            Draw.shadow(ctx, mx + 8, my + 8, tw + 12, th, 4);
-            Draw.rect(ctx, mx + 8, my + 8, tw + 12, th, 4, 0xF00B0016);
-            for (int i = 0; i < n; i++) {
-                ctx.drawText(textRenderer, lines[i], mx + 14, my + 13 + i * 11,
-                    i == hovered.selected ? Colors.accent(0f) : 0xFFFFFFFF, false);
+            int tc = Draw.lerp(0xFF9A93AD, 0xFFFFFFFF, m.anim);
+            ctx.drawText(textRenderer, m.name, x + 6, ty, Draw.alpha(tc, ease), false);
+            int tx = x + w - 21;
+            Draw.toggle(ctx, tx, ty, m.anim, Colors.accent(c.ci * 0.12f), ease);
+            if (!m.settings.isEmpty() || m.hasColor) {
+                ctx.drawText(textRenderer, m.expanded ? "v" : ">", tx - 9, ty, Draw.alpha(0xFF8F88A5, ease), false);
             }
-            ctx.drawText(textRenderer, foot, mx + 14, my + 13 + n * 11 + 3, 0xFF8F88A5, false);
+        } else if (c.kind == 1) {
+            Setting st = m.settings.get(c.idx);
+            Draw.rect(ctx, x, y, w, h, 3, Draw.alpha(0xFF14101D, ease));
+            float r = (st.value - st.min) / Math.max(0.0001f, st.max - st.min);
+            int fw = Math.max(4, Math.round(w * Math.max(0f, Math.min(1f, r))));
+            Draw.rect(ctx, x, y, fw, h, 3, Draw.alpha(Colors.accent(c.ci * 0.12f), 0.55f * ease));
+            ctx.drawText(textRenderer, st.name, x + 4, ty, Draw.alpha(0xFFFFFFFF, ease), false);
+            String vt = st.text();
+            ctx.drawText(textRenderer, vt, x + w - textRenderer.getWidth(vt) - 4, ty, Draw.alpha(0xFFFFFFFF, ease), false);
+        } else {
+            Draw.rect(ctx, x, y, w, h, 3, Draw.alpha(hover ? 0xFF251C37 : 0xFF14101D, ease));
+            ctx.drawText(textRenderer, "Kolor: " + Colors.NAMES[m.colorIndex], x + 4, ty, Draw.alpha(0xFFFFFFFF, ease), false);
+            Draw.rect(ctx, x + w - 12, ty, 8, 8, 3, Draw.alpha(0xFF000000 | m.color(), ease));
         }
     }
 
-    private Module moduleAt(double mx, double my) {
-        int pw = panelW();
-        int x0 = x0();
-        Module.Category[] cats = Module.Category.values();
-        for (int ci = 0; ci < cats.length; ci++) {
-            int x = x0 + ci * (pw + GAP);
-            int ry = Y0 + HEAD + 3;
-            for (Module m : ModuleManager.MODULES) {
-                if (m.category != cats[ci]) continue;
-                if (mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2) return m;
-                ry += ROW;
-            }
-        }
-        return null;
-    }
-
-    @Override
-    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
-        Module m = moduleAt(mx, my);
-        if (m != null && m.settingName != null) {
-            m.adjust(vertical > 0 ? 1 : -1);
-            Config.save();
-            return true;
-        }
-        return super.mouseScrolled(mx, my, horizontal, vertical);
+    private void setFromMouse(Cell c, double mx) {
+        Setting st = c.m.settings.get(c.idx);
+        double ratio = Math.max(0.0, Math.min(1.0, (mx - c.x) / (double) c.w));
+        float raw = st.min + (float) ratio * (st.max - st.min);
+        float snapped = Math.round(raw / st.step) * st.step;
+        snapped = Math.round(snapped * 100f) / 100f;
+        st.value = Math.max(st.min, Math.min(st.max, snapped));
+        c.m.syncPrimary();
     }
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
-        int pw = panelW();
+        layout();
         int x0 = x0();
-
-        if (button == 2) {
-            Module mm = moduleAt(mx, my);
-            if (mm != null && mm.settings.size() > 1) {
-                mm.nextSetting();
-                return true;
-            }
-        }
-
         if (button == 0 && mx >= x0 && mx <= x0 + textRenderer.getWidth("azbclient") && my >= 8 && my <= 22) {
             Colors.themeIndex = (Colors.themeIndex + 1) % Colors.COUNT;
             Config.save();
             return true;
         }
 
-        if (button == 0 || button == 1) {
-            Module.Category[] cats = Module.Category.values();
-            for (int ci = 0; ci < cats.length; ci++) {
-                int x = x0 + ci * (pw + GAP);
-                int ry = Y0 + HEAD + 3;
-                for (Module m : ModuleManager.MODULES) {
-                    if (m.category != cats[ci]) continue;
-                    if (mx >= x + 3 && mx <= x + pw - 3 && my >= ry && my < ry + ROW - 2) {
-                        if (button == 0) {
-                            m.toggle();
-                        } else if (m.hasColor) {
-                            m.colorIndex = (m.colorIndex + 1) % Colors.COUNT;
-                        }
-                        Config.save();
-                        return true;
-                    }
-                    ry += ROW;
+        Cell c = cellAt(mx, my);
+        if (c != null) {
+            if (c.kind == 0) {
+                if (button == 0) {
+                    c.m.toggle();
+                    Config.save();
+                    return true;
                 }
+                if (button == 1 && (!c.m.settings.isEmpty() || c.m.hasColor)) {
+                    c.m.expanded = !c.m.expanded;
+                    return true;
+                }
+            } else if (c.kind == 1 && button == 0) {
+                dragging = c;
+                setFromMouse(c, mx);
+                return true;
+            } else if (c.kind == 2 && (button == 0 || button == 1)) {
+                c.m.colorIndex = (c.m.colorIndex + 1) % Colors.COUNT;
+                Config.save();
+                return true;
             }
         }
         return super.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mx, double my, int button, double dx, double dy) {
+        if (dragging != null && button == 0) {
+            setFromMouse(dragging, mx);
+            return true;
+        }
+        return super.mouseDragged(mx, my, button, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        if (dragging != null) {
+            dragging = null;
+            Config.save();
+            return true;
+        }
+        return super.mouseReleased(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double horizontal, double vertical) {
+        Cell c = cellAt(mx, my);
+        if (c != null && c.kind == 1) {
+            c.m.settings.get(c.idx).adjust(vertical > 0 ? 1 : -1);
+            c.m.syncPrimary();
+            Config.save();
+            return true;
+        }
+        if (c != null && c.kind == 0 && !c.m.settings.isEmpty()) {
+            c.m.adjust(vertical > 0 ? 1 : -1);
+            Config.save();
+            return true;
+        }
+        return super.mouseScrolled(mx, my, horizontal, vertical);
     }
 
     @Override

@@ -17,6 +17,7 @@ public abstract class Module {
     public boolean hasColor = false;
     public int colorIndex = 0;
     public float anim = 0f;
+    public boolean expanded = false;
 
     // ustawienia liczbowe (pierwsze jest "glowne" i jest tez w polu value)
     public final List<Setting> settings = new ArrayList<>();
