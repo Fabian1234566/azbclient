@@ -18,6 +18,7 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.fluid.FluidState;
 import net.minecraft.item.Items;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.particle.DustParticleEffect;
@@ -55,6 +56,9 @@ public class ModuleManager {
         public double x, y, z;
         public long time;
     }
+
+    /** Zapisany uklad paska skrótów: klucz przedmiotu na slocie 0-8 (pusty tekst = pusty slot). */
+    public static final String[] HOTBAR = { "", "", "", "", "", "", "", "", "" };
 
     // ostatnio uderzony cel (ustawiane w AzbClient)
     public static Entity target;
@@ -897,6 +901,61 @@ public class ModuleManager {
                 if (t == null || t.getType() != HitResult.Type.ENTITY) return;
                 HitResult r = mc.player.raycast(4.5, 1.0f, false);
                 if (r.getType() == HitResult.Type.BLOCK) mc.crosshairTarget = r;
+            }
+        },
+        // Hotbar Restore: ustaw pasek jak chcesz i wcisnij H (zapisz). Gdy sie rozsypie, jeden klawisz G przywraca uklad.
+        // Auto = 1 przywraca uklad sam, kiedy tylko cos sie zmieni (przedmioty musza byc w ekwipunku).
+        new Module("Hotbar Restore", MISC) {
+            private int cooldown = 0;
+            { enabled = true; setting("Auto", 0f, 0f, 1f, 1f); }
+
+            private String key(ItemStack st) {
+                return st.isEmpty() ? "" : st.getItem().getTranslationKey();
+            }
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.interactionManager == null) return;
+                if (cooldown > 0) cooldown--;
+
+                while (AzbClient.HOTBAR_SAVE != null && AzbClient.HOTBAR_SAVE.wasPressed()) {
+                    for (int i = 0; i < 9; i++) HOTBAR[i] = key(me.getInventory().getStack(i));
+                    Config.save();
+                    me.sendMessage(Text.literal("azbclient: zapisano uklad paska"), true);
+                }
+                boolean manual = false;
+                while (AzbClient.HOTBAR_RESTORE != null && AzbClient.HOTBAR_RESTORE.wasPressed()) manual = true;
+
+                boolean auto = value >= 1f && cooldown == 0 && mc.currentScreen == null;
+                if (!manual && !auto) return;
+                int moved = restore(mc, me);
+                if (manual) {
+                    me.sendMessage(Text.literal(moved > 0 ? "azbclient: przywrocono pasek" : "azbclient: pasek juz pasuje do zapisu"), true);
+                }
+                if (moved > 0) cooldown = 10; else if (auto) cooldown = 20;
+            }
+
+            private int restore(MinecraftClient mc, ClientPlayerEntity me) {
+                var inv = me.getInventory();
+                int moved = 0;
+                for (int slot = 0; slot < 9; slot++) {
+                    String want = HOTBAR[slot];
+                    if (want.isEmpty()) continue;
+                    if (key(inv.getStack(slot)).equals(want)) continue;
+                    int src = -1;
+                    for (int i = 9; i < 36 && src == -1; i++) {
+                        if (key(inv.getStack(i)).equals(want)) src = i;
+                    }
+                    for (int i = 0; i < 9 && src == -1; i++) {
+                        if (i == slot) continue;
+                        if (key(inv.getStack(i)).equals(want) && !key(inv.getStack(i)).equals(HOTBAR[i])) src = i;
+                    }
+                    if (src == -1) continue;
+                    int slotId = src < 9 ? 36 + src : src;
+                    mc.interactionManager.clickSlot(me.playerScreenHandler.syncId, slotId, slot, SlotActionType.SWAP, me);
+                    moved++;
+                }
+                return moved;
             }
         },
         new Module("Auto Respawn", MISC) {

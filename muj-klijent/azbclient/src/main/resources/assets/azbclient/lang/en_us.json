@@ -1,5 +1,7 @@
 {
   "key.azbclient.gui": "Open azbclient menu",
   "category.azbclient": "azbclient",
-  "key.azbclient.freelook": "Freelook (hold)"
+  "key.azbclient.freelook": "Freelook (hold)",
+  "key.azbclient.hotbar_save": "Hotbar: save layout",
+  "key.azbclient.hotbar_restore": "Hotbar: restore layout"
 }

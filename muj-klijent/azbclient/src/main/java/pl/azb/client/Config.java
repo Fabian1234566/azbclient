@@ -23,6 +23,11 @@ public class Config {
         } catch (IOException e) {
             return;
         }
+        String hb = p.getProperty("_hotbar", "");
+        if (!hb.isEmpty()) {
+            String[] parts = hb.split("\\|", -1);
+            for (int i = 0; i < 9 && i < parts.length; i++) ModuleManager.HOTBAR[i] = parts[i];
+        }
         try { Colors.themeIndex = Integer.parseInt(p.getProperty("_theme", "0")) % Colors.COUNT; }
         catch (NumberFormatException ignored) {}
         for (Module m : ModuleManager.MODULES) {
@@ -49,6 +54,7 @@ public class Config {
     public static void save() {
         Properties p = new Properties();
         p.setProperty("_theme", Integer.toString(Colors.themeIndex));
+        p.setProperty("_hotbar", String.join("|", ModuleManager.HOTBAR));
         for (Module m : ModuleManager.MODULES) {
             if (m.persist) p.setProperty(m.name, Boolean.toString(m.enabled));
             if (m.hasColor) p.setProperty(m.name + ".color", Integer.toString(m.colorIndex));
