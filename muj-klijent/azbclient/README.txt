@@ -1,3 +1,3 @@
-azbclient 1.16.0 - wgraj zawartosc tego folderu do repozytorium w folderze muj-klijent/azbclient (nadpisze stare pliki).
-Gotowy mod: azbclient-1.16.0.jar
+azbclient 1.17.0 - wgraj zawartosc tego folderu do repozytorium w folderze muj-klijent/azbclient (nadpisze stare pliki).
+Gotowy mod: azbclient-1.17.0.jar
 Menu: Right Shift. LPM = wlacz/wylacz modul, PPM = zmiana koloru (moduly z kolorowym kwadracikiem).

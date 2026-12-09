@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "azbclient",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "name": "azbclient",
   "description": "Dark custom client (Right Shift menu).",
   "environment": "client",

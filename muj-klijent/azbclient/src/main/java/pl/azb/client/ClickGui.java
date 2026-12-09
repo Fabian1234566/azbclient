@@ -21,6 +21,18 @@ public class ClickGui extends Screen {
     private final List<Cell> cells = new ArrayList<>();
     private final int[] panelBottom = new int[Module.Category.values().length];
     private Cell dragging = null;
+    private String query = "";
+
+    private boolean matches(Module m) {
+        if (query.isEmpty()) return true;
+        String q = query.toLowerCase();
+        if (m.name.toLowerCase().contains(q)) return true;
+        if (m.category.name().toLowerCase().contains(q)) return true;
+        for (Setting st : m.settings) {
+            if (st.name.toLowerCase().contains(q)) return true;
+        }
+        return false;
+    }
 
     public ClickGui() {
         super(Text.literal("azbclient"));
@@ -57,7 +69,7 @@ public class ClickGui extends Screen {
             int x = x0 + ci * (pw + GAP);
             int y = Y0 + HEAD + 3;
             for (Module m : ModuleManager.MODULES) {
-                if (m.category != cats[ci]) continue;
+                if (m.category != cats[ci] || !matches(m)) continue;
                 cells.add(cell(0, m, 0, x + 3, y, pw - 6, ROW - 2, ci));
                 y += ROW;
                 if (m.expanded) {
@@ -96,8 +108,25 @@ public class ClickGui extends Screen {
 
         Draw.gradientText(ctx, textRenderer, "azbclient", x0, 12 + slide, 0f);
         int hx = x0 + textRenderer.getWidth("azbclient") + 12;
-        ctx.drawText(textRenderer, "LPM: wlacz   PPM: ustawienia (suwaki, kolor)   Logo: motyw", hx, 12 + slide,
+        ctx.drawText(textRenderer, "LPM: wlacz   PPM: ustawienia   Logo: motyw", hx, 12 + slide,
             Draw.alpha(0xFF8F88A5, ease), false);
+
+        // pole wyszukiwania (pisz na klawiaturze, Backspace kasuje, Esc czyści)
+        int total = Module.Category.values().length * pw + (Module.Category.values().length - 1) * GAP;
+        int sw = 150, sx = x0 + total - sw, sy = 6 + slide;
+        Draw.shadow(ctx, sx, sy, sw, 18, 5);
+        Draw.rect(ctx, sx, sy, sw, 18, 5, Draw.alpha(0xF0150F22, ease));
+        Draw.hbar(ctx, sx + 5, sy + 16, sw - 10, 1, Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
+        boolean blink = (System.currentTimeMillis() / 500L) % 2 == 0;
+        if (query.isEmpty()) {
+            ctx.drawText(textRenderer, "Szukaj... " + (blink ? "|" : ""), sx + 6, sy + 5, Draw.alpha(0xFF6F6885, ease), false);
+        } else {
+            ctx.drawText(textRenderer, query + (blink ? "|" : ""), sx + 6, sy + 5, Draw.alpha(0xFFFFFFFF, ease), false);
+            if (cells.isEmpty()) {
+                ctx.drawText(textRenderer, "brak wynikow", sx + sw - textRenderer.getWidth("brak wynikow") - 6, sy + 5,
+                    Draw.alpha(0xFFFF8A80, ease), false);
+            }
+        }
         Draw.hbar(ctx, x0, 24 + slide, textRenderer.getWidth("azbclient"), 1,
             Draw.alpha(Colors.accent(0f), ease), Draw.alpha(Colors.accent(0.3f), ease));
 
@@ -133,6 +162,7 @@ public class ClickGui extends Screen {
                 Draw.rect(ctx, x, y + 3, 2, h - 6, 1, Draw.alpha(Colors.accent(c.ci * 0.12f), m.anim * ease));
             }
             int tc = Draw.lerp(0xFF9A93AD, 0xFFFFFFFF, m.anim);
+            if (!query.isEmpty()) tc = Colors.accent(0f);
             ctx.drawText(textRenderer, m.name, x + 6, ty, Draw.alpha(tc, ease), false);
             int tx = x + w - 21;
             Draw.toggle(ctx, tx, ty, m.anim, Colors.accent(c.ci * 0.12f), ease);
@@ -234,6 +264,28 @@ public class ClickGui extends Screen {
             return true;
         }
         return super.mouseScrolled(mx, my, horizontal, vertical);
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        if (chr >= 32 && chr != 127 && query.length() < 24) {
+            query += chr;
+            return true;
+        }
+        return super.charTyped(chr, modifiers);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 259 && !query.isEmpty()) { // Backspace
+            query = query.substring(0, query.length() - 1);
+            return true;
+        }
+        if (keyCode == 256 && !query.isEmpty()) { // Esc czysci wyszukiwanie
+            query = "";
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
