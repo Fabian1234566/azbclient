@@ -63,6 +63,7 @@ public abstract class Module {
         if (v == enabled) return;
         enabled = v;
         if (v) onEnable(); else onDisable();
+        Notifications.push(name + (v ? " wlaczony" : " wylaczony"), v);
     }
 
     protected void onEnable() {}

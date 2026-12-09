@@ -56,6 +56,7 @@ public class AzbClient implements ClientModInitializer {
             float frameDelta = tick.getTickDelta(true);
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onFrame(mc, frameDelta);
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onHud(ctx, mc);
+            Notifications.render(ctx, mc);
         });
     }
 }

@@ -4,7 +4,9 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.ButtonBlock;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.client.input.Input;
+import net.minecraft.client.network.AbstractClientPlayerEntity;
 import net.minecraft.client.network.OtherClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.option.Perspective;
@@ -25,6 +27,7 @@ import net.minecraft.particle.DustParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.EntityHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -241,32 +244,268 @@ public class ModuleManager {
                 Hud.line(ctx, mc, "Totems " + totems + "  Gapples " + gaps, 0xFFFFE082);
             }
         },
+        // Target HUD: ladny panel, ktory wyskakuje, gdy celujesz w gracza/moba (albo chwile po uderzeniu):
+        // glowa (skin), nick, dystans, pasek zycia (animowany), HP, zbroja (4 czesci) + przedmioty w rekach, licznik setu.
         new Module("Target HUD", HUD) {
-            { enabled = true; hasColor = true; colorIndex = 1; }
-            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
-                Entity t = ModuleManager.target;
-                if (t == null || mc.player == null) return;
-                if (System.currentTimeMillis() - ModuleManager.targetTime > 4000L) return;
-                if (t.isRemoved() || !(t instanceof LivingEntity le) || le.isDead()) return;
-                if (mc.player.distanceTo(t) > 24) return;
+            private Entity shown;
+            private float vis = 0f;
+            private float shownHp = 0f;
+            {
+                enabled = true;
+                hasColor = true;
+                colorIndex = 0;
+                setting("Czas po uderzeniu (s)", 3f, 0f, 10f, 1f);
+                setting("Pozycja X", 0f, -200f, 200f, 5f);
+                setting("Pozycja Y", 0f, -120f, 200f, 5f);
+            }
 
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                Entity want = null;
+                if (mc.crosshairTarget instanceof EntityHitResult ehr && ehr.getEntity() instanceof LivingEntity) {
+                    want = ehr.getEntity();
+                }
+                if (want == null && ModuleManager.target instanceof LivingEntity
+                    && System.currentTimeMillis() - ModuleManager.targetTime < (long) (settings.get(0).value * 1000f)) {
+                    want = ModuleManager.target;
+                }
+                if (want != null && (want.isRemoved() || want == mc.player || ((LivingEntity) want).isDead())) want = null;
+                if (want != null) {
+                    if (want != shown) shownHp = ((LivingEntity) want).getHealth();
+                    shown = want;
+                    vis = Math.min(1f, vis + 0.14f);
+                } else {
+                    vis = Math.max(0f, vis - 0.10f);
+                }
+                if (vis <= 0f || !(shown instanceof LivingEntity le)) return;
+
+                float ease = 1f - (1f - vis) * (1f - vis);
+                var tr = mc.textRenderer;
+                int W = 170, H = 54;
+                int bx = mc.getWindow().getScaledWidth() / 2 - W / 2 + Math.round(settings.get(1).value);
+                int by = mc.getWindow().getScaledHeight() / 2 + 28 + Math.round(settings.get(2).value) + (int) ((1f - ease) * 12f);
+                int accent = 0xFF000000 | color();
+
+                Draw.shadow(ctx, bx, by, W, H, 7);
+                Draw.rect(ctx, bx, by, W, H, 7, Draw.alpha(0xF00B0016, ease));
+                Draw.hbar(ctx, bx + 6, by + 1, W - 12, 1, Draw.alpha(accent, ease), Draw.alpha(Colors.accent(0.3f), ease));
+
+                // glowa
+                int hx = bx + 6, hy = by + 8;
+                Draw.rect(ctx, hx - 1, hy - 1, 34, 34, 4, Draw.alpha(accent, ease * 0.8f));
+                if (le instanceof AbstractClientPlayerEntity pl) {
+                    PlayerSkinDrawer.draw(ctx, pl.getSkinTextures(), hx, hy, 32);
+                } else {
+                    Draw.rect(ctx, hx, hy, 32, 32, 3, Draw.alpha(0xFF1D1330, ease));
+                    String q = le.getName().getString().substring(0, 1).toUpperCase();
+                    ctx.drawText(tr, q, hx + 16 - tr.getWidth(q) / 2, hy + 12, Draw.alpha(0xFFFFFFFF, ease), true);
+                }
+
+                // nick + dystans
+                ctx.drawText(tr, le.getName().getString(), bx + 44, by + 7, Draw.alpha(0xFFFFFFFF, ease), true);
+                String info = Math.round(mc.player.distanceTo(le)) + "m";
+                ctx.drawText(tr, info, bx + W - tr.getWidth(info) - 6, by + 7, Draw.alpha(0xFF9A93AD, ease), false);
+
+                // pasek zycia
+                float hp = le.getHealth();
+                float max = Math.max(1f, le.getMaxHealth());
+                shownHp += (hp - shownHp) * 0.18f;
+                float ratio = Math.max(0f, Math.min(1f, shownHp / max));
+                int barX = bx + 44, barY = by + 19, barW = 120, barH = 9;
+                Draw.rect(ctx, barX, barY, barW, barH, 3, Draw.alpha(0xFF1A1224, ease));
+                int fw = Math.max(3, Math.round(barW * ratio));
+                Draw.rect(ctx, barX, barY, fw, barH, 3, Draw.alpha(Draw.lerp(0xFFFF4B4B, 0xFF4BFF7A, ratio), ease));
+                float abs = le.getAbsorptionAmount();
+                String hpText = String.format("%.1f / %.0f", hp, max) + (abs > 0f ? "  +" + Math.round(abs) : "");
+                ctx.drawText(tr, hpText, barX + barW / 2 - tr.getWidth(hpText) / 2, barY + 1, Draw.alpha(0xFFFFFFFF, ease), true);
+
+                // zbroja i przedmioty w rekach
+                EquipmentSlot[] sl = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
+                int ix = bx + 44, iy = by + 32, pieces = 0;
+                for (int i = 0; i < 4; i++) {
+                    ItemStack st = le.getEquippedStack(sl[i]);
+                    Draw.rect(ctx, ix + i * 19, iy, 18, 18, 3, Draw.alpha(0xFF1D1330, ease));
+                    if (!st.isEmpty()) {
+                        pieces++;
+                        ctx.drawItem(st, ix + i * 19 + 1, iy + 1);
+                        ctx.drawStackOverlay(tr, st, ix + i * 19 + 1, iy + 1);
+                    }
+                }
+                int hx2 = ix + 4 * 19 + 6;
+                ItemStack[] hands = { le.getMainHandStack(), le.getOffHandStack() };
+                for (int i = 0; i < 2; i++) {
+                    Draw.rect(ctx, hx2 + i * 19, iy, 18, 18, 3, Draw.alpha(0xFF2A1F45, ease));
+                    if (!hands[i].isEmpty()) {
+                        ctx.drawItem(hands[i], hx2 + i * 19 + 1, iy + 1);
+                        ctx.drawStackOverlay(tr, hands[i], hx2 + i * 19 + 1, iy + 1);
+                    }
+                }
+                ctx.drawText(tr, "Set " + pieces + "/4", bx + 6, by + 43,
+                    Draw.alpha(pieces < 3 ? 0xFFFF8A80 : 0xFF9A93AD, ease), false);
+            }
+        },
+        new Module("Hit Marker", RENDER) {
+            private long last = 0L;
+            { enabled = true; hasColor = true; colorIndex = 8; }
+            @Override public void onHit(MinecraftClient mc, Entity e) { last = System.currentTimeMillis(); }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                long age = System.currentTimeMillis() - last;
+                if (age > 350L) return;
+                float a = 1f - age / 350f;
+                int cx = mc.getWindow().getScaledWidth() / 2;
+                int cy = mc.getWindow().getScaledHeight() / 2;
+                int col = Draw.alpha(0xFF000000 | color(), a);
+                int gap = 3 + (int) (age / 60L);
+                for (int t = gap; t < gap + 5; t++) {
+                    for (int sx = -1; sx <= 1; sx += 2) {
+                        for (int sy = -1; sy <= 1; sy += 2) {
+                            ctx.fill(cx + sx * t - 1, cy + sy * t - 1, cx + sx * t + 1, cy + sy * t + 1, col);
+                        }
+                    }
+                }
+            }
+        },
+        new Module("Combo", HUD) {
+            private int combo = 0;
+            private long lastHit = 0L;
+            { enabled = true; hasColor = true; colorIndex = 3; }
+            @Override public void onHit(MinecraftClient mc, Entity e) {
+                long now = System.currentTimeMillis();
+                combo = (now - lastHit < 2000L) ? combo + 1 : 1;
+                lastHit = now;
+            }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                long age = System.currentTimeMillis() - lastHit;
+                if (combo <= 0 || age >= 2000L) { combo = 0; return; }
+                String t = "Combo x" + combo;
+                int tw = mc.textRenderer.getWidth(t);
+                int cx = mc.getWindow().getScaledWidth() / 2;
+                int y = mc.getWindow().getScaledHeight() / 2 - 46;
+                int col = 0xFF000000 | color();
+                Draw.rect(ctx, cx - tw / 2 - 8, y - 4, tw + 16, 20, 5, 0xCC0B0016);
+                ctx.drawText(mc.textRenderer, t, cx - tw / 2, y, col, true);
+                int bw = Math.round((tw + 8) * (1f - age / 2000f));
+                Draw.rect(ctx, cx - (tw + 8) / 2, y + 10, Math.max(2, bw), 2, 1, col);
+            }
+        },
+        new Module("CPS", HUD) {
+            private final java.util.ArrayDeque<Long> left = new java.util.ArrayDeque<>();
+            private final java.util.ArrayDeque<Long> right = new java.util.ArrayDeque<>();
+            private boolean lp = false, rp = false;
+            @Override public void onFrame(MinecraftClient mc, float delta) {
+                long now = System.currentTimeMillis();
+                boolean l = mc.options.attackKey.isPressed();
+                boolean r = mc.options.useKey.isPressed();
+                if (l && !lp) left.add(now);
+                if (r && !rp) right.add(now);
+                lp = l;
+                rp = r;
+                while (!left.isEmpty() && now - left.peekFirst() > 1000L) left.pollFirst();
+                while (!right.isEmpty() && now - right.peekFirst() > 1000L) right.pollFirst();
+            }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                Hud.line(ctx, mc, "CPS: " + left.size() + " | " + right.size(), 0xFFFFFFFF);
+            }
+        },
+        new Module("Compass", HUD) {
+            { hasColor = true; colorIndex = 0; }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                int w = mc.getWindow().getScaledWidth();
+                int cw = 220, ch = 18, x = w / 2 - cw / 2, y = 6;
+                Draw.shadow(ctx, x, y, cw, ch, 5);
+                Draw.rect(ctx, x, y, cw, ch, 5, 0xCC0B0016);
+                float heading = ((mc.player.getYaw() + 180f) % 360f + 360f) % 360f;
+                String[] names = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+                for (int deg = 0; deg < 360; deg += 15) {
+                    float diff = ((deg - heading + 540f) % 360f) - 180f;
+                    int px = w / 2 + Math.round(diff * 1.8f);
+                    if (px < x + 8 || px > x + cw - 8) continue;
+                    if (deg % 45 == 0) {
+                        String n = names[deg / 45];
+                        ctx.drawText(mc.textRenderer, n, px - mc.textRenderer.getWidth(n) / 2, y + 5,
+                            deg % 90 == 0 ? (0xFF000000 | color()) : 0xFFFFFFFF, true);
+                    } else {
+                        ctx.fill(px, y + 8, px + 1, y + 12, 0xFF6A6280);
+                    }
+                }
+                ctx.fill(w / 2 - 1, y + ch - 3, w / 2 + 2, y + ch, 0xFF000000 | color());
+            }
+        },
+        new Module("FPS Graph", HUD) {
+            private final float[] ms = new float[60];
+            private int idx = 0;
+            private long lastNano = 0L;
+            @Override public void onFrame(MinecraftClient mc, float delta) {
+                long n = System.nanoTime();
+                if (lastNano != 0L) {
+                    ms[idx] = (n - lastNano) / 1_000_000f;
+                    idx = (idx + 1) % ms.length;
+                }
+                lastNano = n;
+            }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                int gw = 124, gh = 30, x = 3, y = Hud.y;
+                Draw.rect(ctx, x, y, gw, gh, 4, 0xAA0B0016);
+                for (int i = 0; i < ms.length; i++) {
+                    float v = ms[(idx + i) % ms.length];
+                    int bh = Math.min(gh - 4, Math.round(v * 0.8f));
+                    int col = v < 8f ? 0xFF69F0AE : (v < 16.7f ? 0xFFFFEB3B : 0xFFFF5252);
+                    ctx.fill(x + 2 + i * 2, y + gh - 2 - bh, x + 4 + i * 2, y + gh - 2, col);
+                }
+                Hud.y += gh + 4;
+            }
+        },
+        new Module("Crosshair", RENDER) {
+            {
+                hasColor = true;
+                colorIndex = 8;
+                setting("Rozmiar", 5f, 1f, 12f, 1f);
+                setting("Odstep", 3f, 0f, 10f, 1f);
+                setting("Grubosc", 1f, 1f, 4f, 1f);
+            }
+            private void arms(DrawContext ctx, int cx, int cy, int size, int gap, int th, int col, int grow) {
+                int half = th / 2;
+                ctx.fill(cx - gap - size - grow, cy - half - grow, cx - gap + grow, cy - half + th + grow, col);
+                ctx.fill(cx + gap - grow, cy - half - grow, cx + gap + size + grow, cy - half + th + grow, col);
+                ctx.fill(cx - half - grow, cy - gap - size - grow, cx - half + th + grow, cy - gap + grow, col);
+                ctx.fill(cx - half - grow, cy + gap - grow, cx - half + th + grow, cy + gap + size + grow, col);
+            }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.currentScreen != null) return;
+                int cx = mc.getWindow().getScaledWidth() / 2;
+                int cy = mc.getWindow().getScaledHeight() / 2;
+                int size = Math.round(settings.get(0).value);
+                int gap = Math.round(settings.get(1).value);
+                int th = Math.round(settings.get(2).value);
+                arms(ctx, cx, cy, size, gap, th, 0xAA000000, 1);
+                arms(ctx, cx, cy, size, gap, th, 0xFF000000 | color(), 0);
+            }
+        },
+        new Module("Low HP Vignette", RENDER) {
+            { enabled = true; setting("Prog HP %", 40f, 10f, 100f, 5f); }
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                float ratio = mc.player.getHealth() / Math.max(1f, mc.player.getMaxHealth());
+                float thr = settings.get(0).value / 100f;
+                if (ratio >= thr || mc.player.isDead()) return;
+                float severity = 1f - ratio / thr;
+                double pulse = 0.6 + 0.4 * Math.sin(System.currentTimeMillis() / 180.0);
+                float a = (float) Math.min(0.75, severity * 0.9 * pulse);
                 int w = mc.getWindow().getScaledWidth();
                 int h = mc.getWindow().getScaledHeight();
-                int bx = w / 2 - 50, by = h / 2 + 22;
-                Draw.shadow(ctx, bx, by, 100, 30, 5);
-                Draw.rect(ctx, bx, by, 100, 30, 5, 0xE60B0016);
-                Draw.hbar(ctx, bx + 4, by + 1, 92, 1, Colors.accent(0f), Colors.accent(0.3f));
-                ctx.drawText(mc.textRenderer, t.getName().getString(), bx + 4, by + 4, 0xFFFFFFFF, true);
-
-                float hp = le.getHealth(), max = Math.max(1f, le.getMaxHealth());
-                int count = Math.min(10, (int) Math.ceil(max / 2f));
-                float per = max / count;
-                for (int i = 0; i < count; i++) {
-                    float fill = Math.max(0f, Math.min(1f, (hp - i * per) / per));
-                    heart(ctx, bx + 4 + i * 9, by + 16, fill, color(i * 0.05f));
+                int edge = 48;
+                ctx.fillGradient(0, 0, w, edge, Draw.alpha(0xFFFF0000, a), 0x00FF0000);
+                ctx.fillGradient(0, h - edge, w, h, 0x00FF0000, Draw.alpha(0xFFFF0000, a));
+                for (int i = 0; i < edge; i++) {
+                    int col = Draw.alpha(0xFFFF0000, a * (1f - i / (float) edge));
+                    ctx.fill(i, 0, i + 1, h, col);
+                    ctx.fill(w - i - 1, 0, w - i, h, col);
                 }
-                ctx.drawText(mc.textRenderer, String.format("%.1f", hp / 2f), bx + 4 + count * 9 + 2, by + 17, 0xFFFFFFFF, false);
             }
+        },
+        new Module("Notifications", HUD) {
+            { enabled = true; }
         },
         new Module("Potions", HUD) {
             @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
@@ -299,6 +538,102 @@ public class ModuleManager {
                     ctx.drawItem(st, x, y);
                     ctx.drawStackOverlay(mc.textRenderer, st, x, y);
                 }
+            }
+        },
+        // Armor Warning: pokazuje ile czesci setu masz Ty (x/4) i ile ma cel (ten, w ktorego celujesz albo ostatnio uderzony).
+        // Alarm = ostrzezenie, gdy masz mniej czesci niz ta liczba. Wytrzymalosc % = ostrzezenie, gdy jakas czesc jest bliska zniszczenia.
+        new Module("Armor Warning", HUD) {
+            private final EquipmentSlot[] slots = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
+            { enabled = true; setting("Alarm (szt.)", 3f, 1f, 4f, 1f); setting("Wytrzymalosc %", 20f, 0f, 60f, 5f); }
+
+            private int count(LivingEntity e) {
+                int n = 0;
+                for (EquipmentSlot sl : slots) if (!e.getEquippedStack(sl).isEmpty()) n++;
+                return n;
+            }
+
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                if (mc.player == null) return;
+                int alarm = Math.round(settings.get(0).value);
+                int durLimit = Math.round(settings.get(1).value);
+                int mine = count(mc.player);
+
+                Entity t = null;
+                if (mc.crosshairTarget instanceof EntityHitResult ehr) t = ehr.getEntity();
+                if (t == null && ModuleManager.target != null && System.currentTimeMillis() - ModuleManager.targetTime < 8000L) {
+                    t = ModuleManager.target;
+                }
+                String line = "Set: " + mine + "/4";
+                if (t instanceof LivingEntity le && !le.isDead() && le != mc.player) {
+                    line += "   Cel: " + count(le) + "/4";
+                }
+                Hud.line(ctx, mc, line, mine < alarm ? 0xFFFF5252 : 0xFFFFFFFF);
+
+                int minDur = 100;
+                for (EquipmentSlot sl : slots) {
+                    ItemStack st = mc.player.getEquippedStack(sl);
+                    if (!st.isEmpty() && st.getMaxDamage() > 0) {
+                        int pct = (int) (100f * (st.getMaxDamage() - st.getDamage()) / st.getMaxDamage());
+                        minDur = Math.min(minDur, pct);
+                    }
+                }
+                boolean fewPieces = mine < alarm;
+                boolean lowDur = minDur <= durLimit && mine > 0;
+                if ((fewPieces || lowDur) && (System.currentTimeMillis() / 400L) % 2 == 0) {
+                    String msg = fewPieces ? "UWAGA: MALO ARMORA  " + mine + "/4" : "UWAGA: ARMOR PRAWIE ZNISZCZONY  " + minDur + "%";
+                    int w = mc.getWindow().getScaledWidth();
+                    int h = mc.getWindow().getScaledHeight();
+                    int tw = mc.textRenderer.getWidth(msg);
+                    Draw.shadow(ctx, w / 2 - tw / 2 - 8, h / 4 - 4, tw + 16, 18, 5);
+                    Draw.rect(ctx, w / 2 - tw / 2 - 8, h / 4 - 4, tw + 16, 18, 5, 0xE6330008);
+                    Draw.hbar(ctx, w / 2 - tw / 2 - 5, h / 4 + 12, tw + 10, 1, 0xFFFF5252, 0xFFFF8A80);
+                    ctx.drawText(mc.textRenderer, msg, w / 2 - tw / 2, h / 4 + 1, 0xFFFF5252, true);
+                }
+            }
+        },
+        // Now Playing (tylko Windows): pokazuje, jaki utwor gra w Spotify (czyta tytul okna aplikacji Spotify).
+        // Dziala, gdy aplikacja Spotify jest otwarta (nie zamknieta do zasobnika). Tekstu piosenki nie pobiera.
+        new Module("Now Playing", HUD) {
+            private volatile String title = "";
+            private volatile boolean polling = false;
+            private long lastPoll = 0L;
+
+            @Override public void onTick(MinecraftClient mc) {
+                long now = System.currentTimeMillis();
+                if (polling || now - lastPoll < 3000L) return;
+                lastPoll = now;
+                polling = true;
+                Thread t = new Thread(() -> {
+                    try {
+                        title = readTitle();
+                    } finally {
+                        polling = false;
+                    }
+                }, "azbclient-nowplaying");
+                t.setDaemon(true);
+                t.start();
+            }
+
+            private String readTitle() {
+                try {
+                    if (!System.getProperty("os.name", "").toLowerCase().contains("win")) return "";
+                    Process pr = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                        + "(Get-Process Spotify -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } "
+                        + "| Select-Object -First 1).MainWindowTitle")
+                        .redirectErrorStream(true).start();
+                    String out = new String(pr.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
+                    pr.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+                    return out;
+                } catch (Exception e) {
+                    return "";
+                }
+            }
+
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                String t = title;
+                if (t == null || t.isEmpty() || !t.contains(" - ")) return; // brak muzyki albo pauza (tytul = "Spotify")
+                Hud.line(ctx, mc, "Gra: " + t, 0xFF69F0AE);
             }
         },
         new Module("Players", HUD) {
@@ -958,6 +1293,30 @@ public class ModuleManager {
                 return moved;
             }
         },
+        // Auto Armor: sam zaklada brakujace czesci zbroi z ekwipunku (pusty slot na zbroje -> bierze pasujaca czesc).
+        new Module("Auto Armor", MISC) {
+            private int cooldown = 0;
+            private final String[] suffix = { "_helmet", "_chestplate", "_leggings", "_boots" };
+            private final EquipmentSlot[] armorSlots = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.interactionManager == null || mc.currentScreen != null) return;
+                if (cooldown > 0) { cooldown--; return; }
+                var inv = me.getInventory();
+                for (int k = 0; k < 4; k++) {
+                    if (!me.getEquippedStack(armorSlots[k]).isEmpty()) continue;
+                    for (int i = 0; i < 36; i++) {
+                        ItemStack st = inv.getStack(i);
+                        if (st.isEmpty() || !st.getItem().getTranslationKey().endsWith(suffix[k])) continue;
+                        int slotId = i < 9 ? 36 + i : i;
+                        mc.interactionManager.clickSlot(me.playerScreenHandler.syncId, slotId, 0, SlotActionType.QUICK_MOVE, me);
+                        cooldown = 8;
+                        return;
+                    }
+                }
+            }
+        },
         new Module("Auto Respawn", MISC) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player != null && mc.player.isDead()) mc.player.requestRespawn();
@@ -1190,6 +1549,8 @@ public class ModuleManager {
     public static final Module NO_PUSH = find("No Push");
     public static final Module STRETCH = find("Stretched Res");
     public static final Module VIEWMODEL = find("Viewmodel");
+    public static final Module CROSSHAIR = find("Crosshair");
+    public static final Module NOTIFICATIONS = find("Notifications");
 
     private static Module find(String n) {
         for (Module m : MODULES) if (m.name.equals(n)) return m;
