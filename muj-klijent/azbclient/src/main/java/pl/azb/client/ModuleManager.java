@@ -1097,6 +1097,137 @@ public class ModuleManager {
                 setting("Z (przod/tyl)", 0.0f, -1.0f, 1.0f, 0.05f);
             }
         },
+        // Wings: kolorowe skrzydla z czasteczek za plecami (widac w trzeciej osobie, F5). Machaja.
+        new Module("Wings", RENDER) {
+            private int t = 0;
+            private final double[][] wing = {
+                {0.15, 1.20, 0.20}, {0.40, 1.35, 0.25}, {0.70, 1.50, 0.30}, {1.00, 1.60, 0.30}, {1.30, 1.60, 0.30},
+                {1.35, 1.35, 0.30}, {1.30, 1.10, 0.30}, {1.10, 0.95, 0.30}, {0.85, 0.85, 0.28}, {0.60, 0.80, 0.25},
+                {0.40, 0.85, 0.22}, {0.25, 1.00, 0.20}, {0.90, 1.30, 0.30}, {0.70, 1.15, 0.28}, {1.10, 1.35, 0.30}
+            };
+            { hasColor = true; colorIndex = 9; setting("Rozmiar", 1.0f, 0.5f, 2.0f, 0.1f); setting("Machanie", 4f, 1f, 10f, 1f); }
+
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null) return;
+                t++;
+                if (t % 3 != 0) return;
+                if (mc.options.getPerspective().isFirstPerson()) return;
+                double yaw = Math.toRadians(me.bodyYaw);
+                double fx = -Math.sin(yaw), fz = Math.cos(yaw);
+                double rx = -Math.cos(yaw), rz = -Math.sin(yaw);
+                double size = settings.get(0).value;
+                double flap = 0.75 + 0.25 * Math.sin(t * 0.05 * settings.get(1).value);
+                for (int k = 0; k < 2; k++) {
+                    double sign = k == 0 ? 1.0 : -1.0;
+                    for (int i = 0; i < wing.length; i++) {
+                        double side = wing[i][0] * size * flap * sign;
+                        double up = wing[i][1] * size * 0.9;
+                        double back = wing[i][2] * size;
+                        mc.world.addParticle(new DustParticleEffect(color(i * 0.04f), 0.8f),
+                            me.getX() + rx * side - fx * back,
+                            me.getY() + up,
+                            me.getZ() + rz * side - fz * back, 0, 0, 0);
+                    }
+                }
+            }
+        },
+        // Halo: obracajaca sie obrecz nad glowa.
+        new Module("Halo", RENDER) {
+            private int t = 0;
+            { hasColor = true; colorIndex = 3; }
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null) return;
+                t++;
+                if (t % 2 != 0 || mc.options.getPerspective().isFirstPerson()) return;
+                double top = me.getY() + me.getHeight() + 0.35;
+                for (int k = 0; k < 14; k++) {
+                    double a = Math.PI * 2 * k / 14 + t * 0.09;
+                    mc.world.addParticle(new DustParticleEffect(color(k * 0.05f), 0.8f),
+                        me.getX() + Math.cos(a) * 0.38, top, me.getZ() + Math.sin(a) * 0.38, 0, 0, 0);
+                }
+            }
+        },
+        // Jump Circles: rozszerzajacy sie kolorowy krag pod nogami przy skoku.
+        new Module("Jump Circles", RENDER) {
+            private boolean wasGround = true;
+            { hasColor = true; colorIndex = 6; }
+            @Override public void onTick(MinecraftClient mc) {
+                ClientPlayerEntity me = mc.player;
+                if (me == null || mc.world == null) return;
+                boolean ground = me.isOnGround();
+                if (wasGround && !ground && me.getVelocity().y > 0.1) {
+                    for (int k = 0; k < 28; k++) {
+                        double a = Math.PI * 2 * k / 28.0;
+                        mc.world.addParticle(new DustParticleEffect(color(k / 28f), 1.0f),
+                            me.getX(), me.getY() + 0.05, me.getZ(), Math.cos(a) * 0.16, 0.0, Math.sin(a) * 0.16);
+                    }
+                }
+                wasGround = ground;
+            }
+        },
+        // Hit Bubbles: kolorowa banka rozchodzaca sie z miejsca trafienia.
+        new Module("Hit Bubbles", RENDER) {
+            { enabled = true; hasColor = true; colorIndex = 7; }
+            @Override public void onHit(MinecraftClient mc, Entity e) {
+                if (mc.world == null) return;
+                double cx = e.getX(), cy = e.getY() + e.getHeight() * 0.6, cz = e.getZ();
+                int n = 30;
+                for (int i = 0; i < n; i++) {
+                    double y = 1.0 - 2.0 * (i + 0.5) / n;
+                    double r = Math.sqrt(Math.max(0.0, 1.0 - y * y));
+                    double a = i * 2.399963;
+                    mc.world.addParticle(new DustParticleEffect(color(i * 0.03f), 1.5f), cx, cy, cz,
+                        Math.cos(a) * r * 0.09, y * 0.09, Math.sin(a) * r * 0.09);
+                }
+            }
+        },
+        // Damage Popups: przy trafieniu nad celownikiem wyskakuje wartosc obrazen (np. -4.0) i unosi sie w gore.
+        new Module("Damage Popups", HUD) {
+            private final java.util.ArrayList<String> texts = new java.util.ArrayList<>();
+            private final java.util.ArrayList<Long> times = new java.util.ArrayList<>();
+            private final java.util.ArrayList<Integer> offs = new java.util.ArrayList<>();
+            private Entity lastEnt;
+            private float lastHp = -1f;
+            { enabled = true; hasColor = true; colorIndex = 1; }
+
+            @Override public void onTick(MinecraftClient mc) {
+                Entity t = ModuleManager.target;
+                if (!(t instanceof LivingEntity le) || t.isRemoved()
+                    || System.currentTimeMillis() - ModuleManager.targetTime > 5000L) {
+                    lastEnt = null;
+                    return;
+                }
+                float hp = le.getHealth();
+                if (t == lastEnt && lastHp > hp + 0.01f) {
+                    texts.add(String.format("-%.1f", lastHp - hp));
+                    times.add(System.currentTimeMillis());
+                    offs.add((int) (Math.random() * 40) - 20);
+                    if (texts.size() > 8) { texts.remove(0); times.remove(0); offs.remove(0); }
+                }
+                lastEnt = t;
+                lastHp = hp;
+            }
+
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                long now = System.currentTimeMillis();
+                int cx = mc.getWindow().getScaledWidth() / 2;
+                int cy = mc.getWindow().getScaledHeight() / 2;
+                for (int i = texts.size() - 1; i >= 0; i--) {
+                    long age = now - times.get(i);
+                    if (age > 900L) { texts.remove(i); times.remove(i); offs.remove(i); continue; }
+                    float a = 1f - age / 900f;
+                    int y = cy - 22 - (int) (age / 900f * 38f);
+                    ctx.drawText(mc.textRenderer, texts.get(i), cx + offs.get(i) - mc.textRenderer.getWidth(texts.get(i)) / 2, y,
+                        Draw.alpha(0xFF000000 | color(), a), true);
+                }
+            }
+        },
+        // Glass Menu: menu ze "szklanym" efektem - rozmyte tlo gry i polprzezroczyste panele.
+        new Module("Glass Menu", MISC) {
+            { enabled = true; }
+        },
         new Module("Fullbright", RENDER) {
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player == null) return;
@@ -1551,6 +1682,7 @@ public class ModuleManager {
     public static final Module VIEWMODEL = find("Viewmodel");
     public static final Module CROSSHAIR = find("Crosshair");
     public static final Module NOTIFICATIONS = find("Notifications");
+    public static final Module GLASS = find("Glass Menu");
 
     private static Module find(String n) {
         for (Module m : MODULES) if (m.name.equals(n)) return m;

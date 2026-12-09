@@ -97,11 +97,14 @@ public class ClickGui extends Screen {
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
         layout();
+        boolean glass = ModuleManager.GLASS != null && ModuleManager.GLASS.enabled;
+        if (glass) renderBackground(ctx, mx, my, delta);
         float open = Math.min(1f, (System.currentTimeMillis() - openTime) / 240f);
         float ease = 1f - (1f - open) * (1f - open);
         int slide = (int) ((1f - ease) * 16f);
 
-        ctx.fillGradient(0, 0, width, height, Draw.alpha(0xFF14062A, 0.82f * ease), Draw.alpha(0xFF000000, 0.93f * ease));
+        ctx.fillGradient(0, 0, width, height,
+            Draw.alpha(0xFF14062A, (glass ? 0.30f : 0.82f) * ease), Draw.alpha(0xFF000000, (glass ? 0.50f : 0.93f) * ease));
 
         int pw = panelW();
         int x0 = x0();
@@ -136,8 +139,15 @@ public class ClickGui extends Screen {
             int y = Y0 + slide;
             int ph = panelBottom[ci] - Y0;
             Draw.shadow(ctx, x, y, pw, ph, 6);
-            Draw.rect(ctx, x, y, pw, ph, 6, Draw.alpha(0xF2110C1A, ease));
-            Draw.rect(ctx, x, y, pw, HEAD, 6, Draw.alpha(0xFF1D1330, ease));
+            Draw.rect(ctx, x, y, pw, ph, 6, Draw.alpha(glass ? 0xA5110C1A : 0xF2110C1A, ease));
+            Draw.rect(ctx, x, y, pw, HEAD, 6, Draw.alpha(glass ? 0xC01D1330 : 0xFF1D1330, ease));
+            if (glass) {
+                int edge = Draw.alpha(0x40FFFFFF, ease);
+                ctx.fill(x + 6, y, x + pw - 6, y + 1, edge);
+                ctx.fill(x + 6, y + ph - 1, x + pw - 6, y + ph, Draw.alpha(0x20FFFFFF, ease));
+                ctx.fill(x, y + 6, x + 1, y + ph - 6, Draw.alpha(0x28FFFFFF, ease));
+                ctx.fill(x + pw - 1, y + 6, x + pw, y + ph - 6, Draw.alpha(0x28FFFFFF, ease));
+            }
             String cn = pretty(cats[ci].name());
             ctx.drawText(textRenderer, cn, x + (pw - textRenderer.getWidth(cn)) / 2, y + 5,
                 Draw.alpha(0xFFFFFFFF, ease), true);
