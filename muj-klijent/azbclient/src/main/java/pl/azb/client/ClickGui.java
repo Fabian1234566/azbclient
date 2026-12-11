@@ -142,6 +142,8 @@ public class ClickGui extends Screen {
             Draw.rect(ctx, x, y, pw, ph, 6, Draw.alpha(glass ? 0xA5110C1A : 0xF2110C1A, ease));
             Draw.rect(ctx, x, y, pw, HEAD, 6, Draw.alpha(glass ? 0xC01D1330 : 0xFF1D1330, ease));
             if (glass) {
+                ctx.fillGradient(x + 1, y + HEAD, x + pw - 1, y + ph / 2, Draw.alpha(0x1CFFFFFF, ease), Draw.alpha(0x00FFFFFF, ease));
+                ctx.fillGradient(x + 1, y + ph / 2, x + pw - 1, y + ph - 1, Draw.alpha(0x00FFFFFF, ease), Draw.alpha(0x10B388FF, ease));
                 int edge = Draw.alpha(0x40FFFFFF, ease);
                 ctx.fill(x + 6, y, x + pw - 6, y + 1, edge);
                 ctx.fill(x + 6, y + ph - 1, x + pw - 6, y + ph, Draw.alpha(0x20FFFFFF, ease));

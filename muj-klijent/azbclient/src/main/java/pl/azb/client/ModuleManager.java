@@ -213,6 +213,13 @@ public class ModuleManager {
                 Hud.line(ctx, mc, String.format("Speed: %.1f b/s", s), WHITE);
             }
         },
+        new Module("Session Timer", HUD) {
+            private final long start = System.currentTimeMillis();
+            @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
+                long sec = (System.currentTimeMillis() - start) / 1000L;
+                Hud.line(ctx, mc, String.format("Sesja: %02d:%02d:%02d", sec / 3600, (sec / 60) % 60, sec % 60), WHITE);
+            }
+        },
         new Module("Clock", HUD) {
             @Override public void onHud(DrawContext ctx, MinecraftClient mc) {
                 Hud.line(ctx, mc, LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")), WHITE);
@@ -250,6 +257,7 @@ public class ModuleManager {
             private Entity shown;
             private float vis = 0f;
             private float shownHp = 0f;
+            private float trailHp = 0f;
             {
                 enabled = true;
                 hasColor = true;
@@ -271,7 +279,7 @@ public class ModuleManager {
                 }
                 if (want != null && (want.isRemoved() || want == mc.player || ((LivingEntity) want).isDead())) want = null;
                 if (want != null) {
-                    if (want != shown) shownHp = ((LivingEntity) want).getHealth();
+                    if (want != shown) { shownHp = ((LivingEntity) want).getHealth(); trailHp = shownHp; }
                     shown = want;
                     vis = Math.min(1f, vis + 0.14f);
                 } else {
@@ -281,66 +289,98 @@ public class ModuleManager {
 
                 float ease = 1f - (1f - vis) * (1f - vis);
                 var tr = mc.textRenderer;
-                int W = 170, H = 54;
+                int W = 184, H = 60;
                 int bx = mc.getWindow().getScaledWidth() / 2 - W / 2 + Math.round(settings.get(1).value);
                 int by = mc.getWindow().getScaledHeight() / 2 + 28 + Math.round(settings.get(2).value) + (int) ((1f - ease) * 12f);
                 int accent = 0xFF000000 | color();
+                int accent2 = 0xFF000000 | color(0.3f);
 
-                Draw.shadow(ctx, bx, by, W, H, 7);
-                Draw.rect(ctx, bx, by, W, H, 7, Draw.alpha(0xF00B0016, ease));
-                Draw.hbar(ctx, bx + 6, by + 1, W - 12, 1, Draw.alpha(accent, ease), Draw.alpha(Colors.accent(0.3f), ease));
+                // szklany panel: cien, polprzezroczyste tlo, polysk u gory, jasna ramka
+                Draw.shadow(ctx, bx, by, W, H, 8);
+                Draw.rect(ctx, bx, by, W, H, 8, Draw.alpha(0xB40C0716, ease));
+                Draw.rect(ctx, bx + 1, by + 1, W - 2, H / 2, 7, Draw.alpha(0x16FFFFFF, ease));
+                ctx.fill(bx + 8, by, bx + W - 8, by + 1, Draw.alpha(0x55FFFFFF, ease));
+                ctx.fill(bx + 8, by + H - 1, bx + W - 8, by + H, Draw.alpha(0x22FFFFFF, ease));
+                ctx.fill(bx, by + 8, bx + 1, by + H - 8, Draw.alpha(0x30FFFFFF, ease));
+                ctx.fill(bx + W - 1, by + 8, bx + W, by + H - 8, Draw.alpha(0x30FFFFFF, ease));
+                Draw.hbar(ctx, bx + 8, by + 1, W - 16, 1, Draw.alpha(accent, ease), Draw.alpha(accent2, ease));
 
-                // glowa
-                int hx = bx + 6, hy = by + 8;
-                Draw.rect(ctx, hx - 1, hy - 1, 34, 34, 4, Draw.alpha(accent, ease * 0.8f));
+                // glowa w ramce z poswiata
+                int hx = bx + 7, hy = by + 8;
+                Draw.rect(ctx, hx - 3, hy - 3, 38, 38, 6, Draw.alpha(accent, ease * 0.18f));
+                Draw.rect(ctx, hx - 1, hy - 1, 34, 34, 5, Draw.alpha(accent, ease * 0.85f));
                 if (le instanceof AbstractClientPlayerEntity pl) {
                     PlayerSkinDrawer.draw(ctx, pl.getSkinTextures(), hx, hy, 32);
                 } else {
-                    Draw.rect(ctx, hx, hy, 32, 32, 3, Draw.alpha(0xFF1D1330, ease));
+                    Draw.rect(ctx, hx, hy, 32, 32, 4, Draw.alpha(0xFF1D1330, ease));
                     String q = le.getName().getString().substring(0, 1).toUpperCase();
                     ctx.drawText(tr, q, hx + 16 - tr.getWidth(q) / 2, hy + 12, Draw.alpha(0xFFFFFFFF, ease), true);
                 }
 
                 // nick + dystans
-                ctx.drawText(tr, le.getName().getString(), bx + 44, by + 7, Draw.alpha(0xFFFFFFFF, ease), true);
+                int tx = bx + 46;
+                ctx.drawText(tr, le.getName().getString(), tx, by + 7, Draw.alpha(0xFFFFFFFF, ease), true);
                 String info = Math.round(mc.player.distanceTo(le)) + "m";
-                ctx.drawText(tr, info, bx + W - tr.getWidth(info) - 6, by + 7, Draw.alpha(0xFF9A93AD, ease), false);
+                int iw = tr.getWidth(info) + 8;
+                Draw.rect(ctx, bx + W - iw - 6, by + 5, iw, 12, 5, Draw.alpha(0x40FFFFFF, ease * 0.6f));
+                ctx.drawText(tr, info, bx + W - iw - 2, by + 7, Draw.alpha(0xFFD7D1E8, ease), false);
 
-                // pasek zycia
+                // pasek zycia: tlo, "smuga" po obrazeniach, wlasciwy pasek z gradientem
                 float hp = le.getHealth();
                 float max = Math.max(1f, le.getMaxHealth());
-                shownHp += (hp - shownHp) * 0.18f;
+                shownHp += (hp - shownHp) * 0.22f;
+                trailHp += (hp - trailHp) * 0.05f;
                 float ratio = Math.max(0f, Math.min(1f, shownHp / max));
-                int barX = bx + 44, barY = by + 19, barW = 120, barH = 9;
-                Draw.rect(ctx, barX, barY, barW, barH, 3, Draw.alpha(0xFF1A1224, ease));
-                int fw = Math.max(3, Math.round(barW * ratio));
-                Draw.rect(ctx, barX, barY, fw, barH, 3, Draw.alpha(Draw.lerp(0xFFFF4B4B, 0xFF4BFF7A, ratio), ease));
+                float trailRatio = Math.max(ratio, Math.min(1f, trailHp / max));
+                int barX = tx, barY = by + 20, barW = W - 54, barH = 10;
+                Draw.rect(ctx, barX, barY, barW, barH, 4, Draw.alpha(0xFF160F22, ease));
+                int tw = Math.max(4, Math.round(barW * trailRatio));
+                if (tw > 4) Draw.rect(ctx, barX, barY, tw, barH, 4, Draw.alpha(0xFFFFD27A, ease * 0.55f));
+                int fw = Math.max(4, Math.round(barW * ratio));
+                int lo = Draw.lerp(0xFFFF4B4B, 0xFFFFB84B, Math.min(1f, ratio * 1.6f));
+                int hi = Draw.lerp(lo, 0xFF4BFF7A, ratio);
+                for (int i = 0; i < fw; i++) {
+                    float f = i / (float) Math.max(1, fw - 1);
+                    int col = Draw.lerp(lo, hi, f);
+                    ctx.fill(barX + i, barY + 1, barX + i + 1, barY + barH - 1, Draw.alpha(col, ease));
+                }
+                Draw.rect(ctx, barX, barY, fw, 3, 2, Draw.alpha(0x30FFFFFF, ease));
                 float abs = le.getAbsorptionAmount();
+                if (abs > 0f) {
+                    int aw = Math.max(3, Math.round(barW * Math.min(1f, abs / max)));
+                    Draw.rect(ctx, barX, barY + barH - 3, aw, 3, 1, Draw.alpha(0xFFFFD84B, ease));
+                }
                 String hpText = String.format("%.1f / %.0f", hp, max) + (abs > 0f ? "  +" + Math.round(abs) : "");
                 ctx.drawText(tr, hpText, barX + barW / 2 - tr.getWidth(hpText) / 2, barY + 1, Draw.alpha(0xFFFFFFFF, ease), true);
 
-                // zbroja i przedmioty w rekach
+                // zbroja i przedmioty w rekach + pasek wytrzymalosci
                 EquipmentSlot[] sl = { EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET };
-                int ix = bx + 44, iy = by + 32, pieces = 0;
+                int ix = tx, iy = by + 34, pieces = 0;
                 for (int i = 0; i < 4; i++) {
                     ItemStack st = le.getEquippedStack(sl[i]);
-                    Draw.rect(ctx, ix + i * 19, iy, 18, 18, 3, Draw.alpha(0xFF1D1330, ease));
+                    int sx = ix + i * 20;
+                    Draw.rect(ctx, sx, iy, 18, 18, 4, Draw.alpha(0x701D1330, ease));
                     if (!st.isEmpty()) {
                         pieces++;
-                        ctx.drawItem(st, ix + i * 19 + 1, iy + 1);
-                        ctx.drawStackOverlay(tr, st, ix + i * 19 + 1, iy + 1);
+                        ctx.drawItem(st, sx + 1, iy + 1);
+                        if (st.isDamageable()) {
+                            float d = 1f - st.getDamage() / (float) Math.max(1, st.getMaxDamage());
+                            Draw.rect(ctx, sx + 2, iy + 16, 14, 2, 1, Draw.alpha(0xFF000000, ease * 0.6f));
+                            Draw.rect(ctx, sx + 2, iy + 16, Math.max(1, Math.round(14 * d)), 2, 1,
+                                Draw.alpha(Draw.lerp(0xFFFF4B4B, 0xFF4BFF7A, d), ease));
+                        }
                     }
                 }
-                int hx2 = ix + 4 * 19 + 6;
+                int hx2 = ix + 4 * 20 + 6;
                 ItemStack[] hands = { le.getMainHandStack(), le.getOffHandStack() };
                 for (int i = 0; i < 2; i++) {
-                    Draw.rect(ctx, hx2 + i * 19, iy, 18, 18, 3, Draw.alpha(0xFF2A1F45, ease));
+                    Draw.rect(ctx, hx2 + i * 20, iy, 18, 18, 4, Draw.alpha(0x702A1F45, ease));
                     if (!hands[i].isEmpty()) {
-                        ctx.drawItem(hands[i], hx2 + i * 19 + 1, iy + 1);
-                        ctx.drawStackOverlay(tr, hands[i], hx2 + i * 19 + 1, iy + 1);
+                        ctx.drawItem(hands[i], hx2 + i * 20 + 1, iy + 1);
+                        ctx.drawStackOverlay(tr, hands[i], hx2 + i * 20 + 1, iy + 1);
                     }
                 }
-                ctx.drawText(tr, "Set " + pieces + "/4", bx + 6, by + 43,
+                ctx.drawText(tr, "Set " + pieces + "/4", bx + 8, by + 46,
                     Draw.alpha(pieces < 3 ? 0xFFFF8A80 : 0xFF9A93AD, ease), false);
             }
         },
@@ -751,24 +791,45 @@ public class ModuleManager {
         },
         new Module("China Hat", RENDER) {
             private int t = 0;
-            { hasColor = true; }
+            {
+                hasColor = true;
+                colorIndex = 9;
+                setting("Rozmiar", 1.0f, 0.5f, 2.0f, 0.1f);
+                setting("Gestosc", 3f, 1f, 5f, 1f);
+                setting("Predkosc", 1.0f, 0f, 3f, 0.5f);
+                setting("W pierwszej osobie", 0f, 0f, 1f, 1f);
+            }
             @Override public void onTick(MinecraftClient mc) {
                 if (mc.player == null || mc.world == null) return;
                 t++;
-                if (t % 2 != 0) return;
-                if (mc.options.getPerspective().isFirstPerson()) return;
+                if (mc.options.getPerspective().isFirstPerson() && settings.get(3).value < 1f) return;
+                float size = settings.get(0).value;
+                int dens = Math.round(settings.get(1).value);
+                float spin = settings.get(2).value;
                 double px = mc.player.getX(), pz = mc.player.getZ();
-                double top = mc.player.getY() + mc.player.getHeight() + 0.05;
-                double[] radius = { 0.70, 0.52, 0.34, 0.16 };
-                double[] up = { 0.00, 0.12, 0.24, 0.36 };
-                for (int r = 0; r < radius.length; r++) {
-                    int points = 12 - r * 2;
-                    DustParticleEffect fx = new DustParticleEffect(color(r * 0.08f), 0.7f);
-                    for (int k = 0; k < points; k++) {
-                        double a = Math.PI * 2 * k / points + t * 0.07;
-                        mc.world.addParticle(fx, px + Math.cos(a) * radius[r], top + up[r], pz + Math.sin(a) * radius[r], 0, 0, 0);
+                double top = mc.player.getY() + mc.player.getHeight() + (mc.player.isSneaking() ? -0.15 : 0.05);
+                // stozek: pierscienie od podstawy do czubka + wyrazny obrys podstawy
+                int rings = 6;
+                for (int r = 0; r < rings; r++) {
+                    float k = r / (float) (rings - 1);
+                    double radius = (0.78 - 0.70 * k) * size;
+                    double up = (0.02 + 0.40 * k) * size;
+                    int points = Math.max(6, 6 + dens * 3 - r * 2);
+                    DustParticleEffect fx = new DustParticleEffect(color(k * 0.25f), 0.55f);
+                    for (int i = 0; i < points; i++) {
+                        double a = Math.PI * 2 * i / points + t * 0.06 * spin + r * 0.4;
+                        mc.world.addParticle(fx, px + Math.cos(a) * radius, top + up, pz + Math.sin(a) * radius, 0, 0, 0);
                     }
                 }
+                // obrys podstawy (gesciej, zeby krawedz kapelusza byla ladnie widoczna)
+                DustParticleEffect rim = new DustParticleEffect(color(0f), 0.8f);
+                int rimPts = 10 + dens * 4;
+                for (int i = 0; i < rimPts; i++) {
+                    double a = Math.PI * 2 * i / rimPts + t * 0.06 * spin;
+                    mc.world.addParticle(rim, px + Math.cos(a) * 0.8 * size, top + 0.02 * size, pz + Math.sin(a) * 0.8 * size, 0, 0, 0);
+                }
+                // czubek
+                mc.world.addParticle(new DustParticleEffect(0xFFFFFF, 0.9f), px, top + 0.46 * size, pz, 0, 0, 0);
             }
         },
         new Module("Trail", RENDER) {

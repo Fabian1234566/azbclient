@@ -27,9 +27,9 @@ public class AzbClient implements ClientModInitializer {
             new KeyBinding("key.azbclient.freelook", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, "category.azbclient"));
 
         HOTBAR_SAVE = KeyBindingHelper.registerKeyBinding(
-            new KeyBinding("key.azbclient.hotbar_save", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_H, "category.azbclient"));
+            new KeyBinding("key.azbclient.hotbar_save", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_DELETE, "category.azbclient"));
         HOTBAR_RESTORE = KeyBindingHelper.registerKeyBinding(
-            new KeyBinding("key.azbclient.hotbar_restore", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_G, "category.azbclient"));
+            new KeyBinding("key.azbclient.hotbar_restore", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT, "category.azbclient"));
 
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             for (Module m : ModuleManager.MODULES) if (m.enabled) m.onPreTick(mc);
